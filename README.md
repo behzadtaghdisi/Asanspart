@@ -4,7 +4,16 @@
 
 A config and node management panel for Xray, sing-box and classic VPN protocols, with resellers, tunnels, any-protocol outbounds and migration from Remnawave.
 
-> **وضعیت:** در حال ساخت (فاز ۱). پنل، نود، اینباند، شمارش ترافیک و سابسکریپشن کار می‌کنند و از API قابل استفاده‌اند. رابط کاربری، نصب‌کننده و انتقال از Remnawave هنوز آماده نیستند.
+> **وضعیت:** در حال ساخت (فاز ۱). پنل با رابط کاربری کامل، نود، اینباند، شمارش ترافیک و سابسکریپشن کار می‌کنند. محدودیت سرعت و IP، نصب‌کننده و انتقال از Remnawave هنوز آماده نیستند.
+
+<p align="center">
+  <img src="docs/screenshots/dashboard-dark.jpg" alt="داشبورد" width="100%">
+</p>
+
+| | |
+|---|---|
+| ![کاربرها](docs/screenshots/users.jpg) | ![جزئیات کاربر](docs/screenshots/user.jpg) |
+| ![نودها](docs/screenshots/nodes.jpg) | ![حالت روشن و انگلیسی](docs/screenshots/dashboard-light-en.jpg) |
 
 - [نقشه‌ی راه و تصمیم‌ها](docs/ROADMAP.md)
 - [معماری](docs/ARCHITECTURE.md)
@@ -19,6 +28,7 @@ A config and node management panel for Xray, sing-box and classic VPN protocols,
 - **پروفایل و اینباند:** کانفیگ Xray خودت را می‌دهی. اینباندهای VLESS، VMess، Trojan، Shadowsocks (و 2022) و Hysteria کاربرهای پنل را می‌گیرند. با گروه‌ها تعیین می‌کنی هر کاربر به کدام اینباندها دسترسی دارد. Hostها خط‌های سابسکریپشن را می‌سازند.
 - **سابسکریپشن:** لینک‌های آماده با REALITY، TLS، WS، gRPC، XHTTP و بقیه، هدر حجم و انقضا برای اپ‌ها، و پیام دلیل قطع. می‌شود مسیرش را مثل Remnawave کرد.
 - **لاگ فعالیت** برای همه‌ی تغییرات.
+- **رابط کاربری:** فارسی و انگلیسی، تقویم شمسی، حالت تیره و روشن، سازگار با موبایل. داشبورد با نمودار ترافیک، مدیریت کاربر با QR و لینک‌ها، نودها با وضعیت زنده، نماینده‌ها با سهمیه و دفتر سهمیه، ویرایشگر نقش و دسترسی، ورود دومرحله‌ای و توکن API. داخل همان فایل اجرایی است و به هیچ CDN خارجی وصل نمی‌شود.
 - **موتور اوت‌باند:** هر لینک یا کانفیگی را می‌گیرد و به کانفیگ Xray و sing-box تبدیل می‌کند (جزئیات پایین‌تر).
 - **API کامل** با کوکی و CSRF برای مرورگر و توکن برای ربات. ([مستندات](docs/API.md))
 
@@ -33,7 +43,7 @@ make build
 ./bin/asanspart panel run -config ./panel.json
 ```
 
-`panel init` آدرس پنل، با مسیر مخفی، را چاپ می‌کند. هر آدرس دیگری جواب 404 می‌دهد.
+`panel init` آدرس پنل، با مسیر مخفی، را چاپ می‌کند. همان آدرس را در مرورگر باز کن و با حساب مالک وارد شو. هر آدرس دیگری جواب 404 می‌دهد.
 
 ### نود
 
@@ -73,7 +83,11 @@ cat links.txt | ./bin/asanspart outbound parse
 
 ```bash
 make check   # vet، بررسی قالب‌بندی و تست‌ها
-make build   # فایل اجرایی در bin/asanspart
+make build   # فایل اجرایی در bin/asanspart (رابط کاربری داخلش است)
+make web     # build دوباره‌ی رابط کاربری بعد از تغییر web/src (به Node.js 22 نیاز دارد)
+
+# توسعه‌ی رابط کاربری با پنلی که جدا اجرا می‌شود:
+cd web && ASP_PANEL=http://127.0.0.1:2053/BASEPATH npm run dev
 
 # تست‌های دیتابیس: یک PostgreSQL که نقشش بتواند دیتابیس بسازد
 ASANSPART_TEST_DATABASE_URL='postgres://USER:PASS@127.0.0.1:5432/postgres?sslmode=disable' make check

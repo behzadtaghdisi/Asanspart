@@ -1,0 +1,146 @@
+import { Alert, Box, Button, Card, Group, PasswordInput, PinInput, Stack, Text, TextInput, Title } from '@mantine/core';
+import { IconAlertCircle, IconLock, IconShieldCheck, IconUser } from '@tabler/icons-react';
+import { useQueryClient } from '@tanstack/react-query';
+import { useState, type FormEvent } from 'react';
+import { Brand, ThemeLangSwitch } from '../components/Layout';
+import { post } from '../lib/api';
+import { errorText } from '../lib/errors';
+import { useI18n } from '../lib/i18n';
+
+export function Login() {
+  const i = useI18n();
+  const { t } = i;
+  const qc = useQueryClient();
+  const [username, setUsername] = useState('');
+  const [password, setPassword] = useState('');
+  const [code, setCode] = useState('');
+  const [step, setStep] = useState<'password' | 'code'>('password');
+  const [busy, setBusy] = useState(false);
+  const [error, setError] = useState('');
+  const [recovery, setRecovery] = useState(false);
+
+  const done = () => qc.invalidateQueries({ queryKey: ['me'] });
+
+  const submit = async (e: FormEvent) => {
+    e.preventDefault();
+    setBusy(true);
+    setError('');
+    try {
+      if (step === 'password') {
+        const res = await post<{ mfaRequired: boolean }>('/auth/login', { username, password });
+        if (res.mfaRequired) {
+          setStep('code');
+        } else {
+          await done();
+        }
+      } else {
+        await post('/auth/2fa', { code: code.trim() });
+        await done();
+      }
+    } catch (err) {
+      setError(errorText(err, i));
+    } finally {
+      setBusy(false);
+    }
+  };
+
+  return (
+    <div className="login-wrap">
+      <div className="login-orb" style={{ background: 'var(--mantine-color-iris-6)', top: '-180px', insetInlineEnd: '-140px' }} />
+      <div className="login-orb" style={{ background: 'var(--mantine-color-cyan-6)', bottom: '-220px', insetInlineStart: '-160px', opacity: 0.28 }} />
+      <Box w="100%" maw={420} style={{ position: 'relative', zIndex: 1 }}>
+        <Group justify="space-between" mb="xl">
+          <Brand />
+          <ThemeLangSwitch />
+        </Group>
+        <Card p={{ base: 'lg', sm: 32 }} radius="xl" shadow="xl">
+          <form onSubmit={submit}>
+            <Stack gap="md">
+              <div>
+                <Title order={2} fz={26}>
+                  {step === 'password' ? (
+                    <>
+                      {t('خوش ', 'Welcome ')}
+                      <span className="gradient-text">{t('آمدی', 'back')}</span>
+                    </>
+                  ) : (
+                    t('تأیید دومرحله‌ای', 'Two-step verification')
+                  )}
+                </Title>
+                <Text c="dimmed" size="sm" mt={6}>
+                  {step === 'password'
+                    ? t('برای مدیریت پنل وارد حساب خودت شو.', 'Sign in to manage your panel.')
+                    : recovery
+                      ? t('یکی از کدهای بازیابی را وارد کن.', 'Enter one of your recovery codes.')
+                      : t('کد ۶ رقمی برنامه‌ی احراز هویت را وارد کن.', 'Enter the 6-digit code from your authenticator app.')}
+                </Text>
+              </div>
+
+              {error && (
+                <Alert color="red" variant="light" icon={<IconAlertCircle size={18} />} radius="md" py="xs">
+                  {error}
+                </Alert>
+              )}
+
+              {step === 'password' ? (
+                <>
+                  <TextInput
+                    label={t('نام کاربری', 'Username')}
+                    value={username}
+                    onChange={(e) => setUsername(e.currentTarget.value)}
+                    leftSection={<IconUser size={17} />}
+                    autoComplete="username"
+                    size="md"
+                    required
+                    autoFocus
+                    classNames={{ input: 'ltr' }}
+                  />
+                  <PasswordInput
+                    label={t('رمز عبور', 'Password')}
+                    value={password}
+                    onChange={(e) => setPassword(e.currentTarget.value)}
+                    leftSection={<IconLock size={17} />}
+                    autoComplete="current-password"
+                    size="md"
+                    required
+                  />
+                </>
+              ) : recovery ? (
+                <TextInput
+                  label={t('کد بازیابی', 'Recovery code')}
+                  value={code}
+                  onChange={(e) => setCode(e.currentTarget.value)}
+                  size="md"
+                  autoFocus
+                  classNames={{ input: 'mono' }}
+                />
+              ) : (
+                <Group justify="center" dir="ltr">
+                  <PinInput length={6} type="number" oneTimeCode autoFocus size="lg" value={code} onChange={setCode} />
+                </Group>
+              )}
+
+              <Button type="submit" size="md" variant="gradient" loading={busy} fullWidth mt="xs"
+                leftSection={step === 'code' ? <IconShieldCheck size={18} /> : undefined}>
+                {step === 'password' ? t('ورود', 'Sign in') : t('تأیید', 'Verify')}
+              </Button>
+              {step === 'code' && (
+                <Group justify="space-between">
+                  <Button variant="subtle" size="xs" color="gray" onClick={() => { setStep('password'); setCode(''); setError(''); }}>
+                    {t('بازگشت', 'Back')}
+                  </Button>
+                  <Button variant="subtle" size="xs" onClick={() => { setRecovery(!recovery); setCode(''); }}>
+                    {recovery ? t('استفاده از کد برنامه', 'Use app code') : t('کد بازیابی دارم', 'Use a recovery code')}
+                  </Button>
+                </Group>
+              )}
+            </Stack>
+          </form>
+        </Card>
+        <Text ta="center" size="xs" c="dimmed" mt="lg">
+          {t('اتصال شما رمزنگاری‌شده و نشست بعد از بی‌فعالیتی بسته می‌شود.', 'Sessions close after a period of inactivity.')}
+        </Text>
+      </Box>
+    </div>
+  );
+}

@@ -6,6 +6,7 @@ import (
 	"encoding/base64"
 	"encoding/json"
 	"io"
+	"io/fs"
 	"net/http"
 	"net/http/cookiejar"
 	"net/http/httptest"
@@ -19,6 +20,7 @@ import (
 	"github.com/behzadtaghdisi/asanspart/internal/core"
 	"github.com/behzadtaghdisi/asanspart/internal/db/dbtest"
 	"github.com/behzadtaghdisi/asanspart/internal/node/agent"
+	"github.com/behzadtaghdisi/asanspart/web"
 )
 
 const base = "/k3j9x"
@@ -332,11 +334,82 @@ func TestNodesAndSubscriptionOverHTTP(t *testing.T) {
 	if err != nil || !strings.HasPrefix(string(links), "vless://") || !strings.Contains(string(links), "@203.0.113.5:443") {
 		t.Fatalf("body %q %v", links, err)
 	}
-	for _, p := range []string{"/sub/unknown-token", base + "/sub/" + token} {
-		res, _ := http.Get(ts.srv.URL + p)
-		res.Body.Close()
-		if res.StatusCode != http.StatusNotFound {
-			t.Fatalf("%s: %d", p, res.StatusCode)
+	res, _ = http.Get(ts.srv.URL + "/sub/unknown-token")
+	res.Body.Close()
+	if res.StatusCode != http.StatusNotFound {
+		t.Fatalf("unknown token: %d", res.StatusCode)
+	}
+	// Under the secret path the same address is only a page of the web
+	// interface; it never serves the subscription.
+	res, _ = http.Get(ts.srv.URL + base + "/sub/" + token)
+	page, _ := io.ReadAll(res.Body)
+	res.Body.Close()
+	if res.Header.Get("Subscription-Userinfo") != "" || strings.Contains(string(page), "vless://") {
+		t.Fatal("the subscription must not be served under the panel path")
+	}
+}
+
+func TestWebInterfaceAndDashboard(t *testing.T) {
+	ts := newTestServer(t)
+	get := func(path string) (*http.Response, string) {
+		t.Helper()
+		res, err := http.Get(ts.srv.URL + path)
+		if err != nil {
+			t.Fatal(err)
 		}
+		defer res.Body.Close()
+		b, _ := io.ReadAll(res.Body)
+		return res, string(b)
+	}
+	// The page and every route of the interface return index.html with the
+	// base path filled in.
+	for _, p := range []string{base + "/", base + "/users", base + "/users/5?x=1"} {
+		res, body := get(p)
+		if res.StatusCode != http.StatusOK || !strings.Contains(res.Header.Get("Content-Type"), "text/html") {
+			t.Fatalf("%s: %d %s", p, res.StatusCode, res.Header.Get("Content-Type"))
+		}
+		if !strings.Contains(body, `<base href="`+base+`/">`) || !strings.Contains(body, `<meta name="asp-base" content="`+base+`">`) {
+			t.Fatalf("%s: base path missing: %.300s", p, body)
+		}
+		if csp := res.Header.Get("Content-Security-Policy"); !strings.Contains(csp, "script-src 'self'") {
+			t.Fatalf("CSP %q", csp)
+		}
+	}
+	// Built files are served with a long cache; unknown files are 404.
+	entries, _ := fs.ReadDir(web.Dist, "dist/assets")
+	if len(entries) > 0 {
+		res, _ := get(base + "/assets/" + entries[0].Name())
+		if res.StatusCode != http.StatusOK || !strings.Contains(res.Header.Get("Cache-Control"), "immutable") {
+			t.Fatalf("asset: %d %q", res.StatusCode, res.Header.Get("Cache-Control"))
+		}
+	}
+	if res, _ := get(base + "/assets/missing.js"); res.StatusCode != http.StatusNotFound {
+		t.Fatalf("missing asset: %d", res.StatusCode)
+	}
+	// Nothing is served outside the secret path.
+	if res, _ := get("/"); res.StatusCode != http.StatusNotFound {
+		t.Fatalf("root: %d", res.StatusCode)
+	}
+
+	c := ts.client()
+	c.login("owner", "owner-password-1")
+	status, body := c.do("POST", base+"/api/users", map[string]any{"username": "dash", "trafficLimitBytes": 1 << 30, "days": 2}, true)
+	expect(t, status, body, http.StatusCreated, "")
+	status, body = c.do("GET", base+"/api/dashboard", nil, false)
+	expect(t, status, body, http.StatusOK, "")
+	users := body["users"].(map[string]any)
+	if users["total"].(float64) != 1 || users["active"].(float64) != 1 || users["expiringSoon"].(float64) != 1 {
+		t.Fatalf("dashboard users %v", users)
+	}
+	if daily := body["daily"].([]any); len(daily) != 14 {
+		t.Fatalf("daily %d", len(daily))
+	}
+	if _, ok := body["nodes"]; !ok {
+		t.Fatal("an owner sees node stats")
+	}
+	status, body = c.do("GET", base+"/api/auth/me", nil, false)
+	expect(t, status, body, http.StatusOK, "")
+	if body["subPath"] != "/sub" || body["version"] == "" {
+		t.Fatalf("me %v %v", body["subPath"], body["version"])
 	}
 }

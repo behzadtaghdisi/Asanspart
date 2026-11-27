@@ -40,6 +40,8 @@ curl -s -H "Authorization: Bearer $TOKEN" "$BASE/users?status=active&sort=expire
 ## آدرس‌ها
 
 ### ورود و حساب خود
+
+`GET /api/auth/me` علاوه بر حساب، دسترسی‌ها و محدودیت‌های مؤثر، `subPath` (برای ساختن لینک سابسکریپشن) و `version` را هم برمی‌گرداند.
 | درخواست | کار |
 |---|---|
 | `POST /api/auth/login` | `{username, password}` ← `{mfaRequired}` |
@@ -114,6 +116,7 @@ curl -s -H "Authorization: Bearer $TOKEN" "$BASE/users?status=active&sort=expire
 |---|---|
 | `GET /api/audit` | لاگ فعالیت: `adminId`، `action`، `before`، `limit` |
 | `POST /api/tools/parse-outbound` | `{input}`: لینک، چند لینک، سابسکریپشن یا JSON ← جزئیات، هشدارها، هسته و کانفیگ هر اوت‌باند |
+| `GET /api/dashboard` | خلاصه برای داشبورد: تعداد کاربرها به تفکیک وضعیت، آنلاین‌ها (۹۰ ثانیه‌ی اخیر)، کاربرهای نزدیک انقضا و کم‌حجم، ترافیک ۱۴ روز اخیر به تفکیک روز (در منطقه‌ی زمانی پنل) و وضعیت نودها. فقط کاربرهایی که حساب می‌بیند شمرده می‌شوند. |
 | `GET /api/health` | وضعیت و نسخه |
 
 ## سابسکریپشن

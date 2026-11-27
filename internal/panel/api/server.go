@@ -186,14 +186,14 @@ func (s *Server) routes() {
 	s.nodeRoutes()
 	m.HandleFunc("GET /api/audit", s.authed(s.listAudit))
 	m.HandleFunc("POST /api/tools/parse-outbound", s.authed(s.parseOutbound))
+	m.HandleFunc("GET /api/dashboard", s.authed(func(r *http.Request, a *core.Actor) (any, error) {
+		return s.svc.Dashboard(r.Context(), a)
+	}))
 
 	m.HandleFunc("/api/", func(w http.ResponseWriter, r *http.Request) {
 		writeJSON(w, http.StatusNotFound, map[string]string{"error": "no such endpoint", "code": "not_found"})
 	})
-	m.HandleFunc("/", func(w http.ResponseWriter, r *http.Request) {
-		// The web interface will be served here.
-		w.WriteHeader(http.StatusNotFound)
-	})
+	m.HandleFunc("/", s.ui())
 }
 
 // authed wraps an endpoint that needs a signed-in account or an API token.

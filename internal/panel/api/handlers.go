@@ -4,6 +4,7 @@ import (
 	"net/http"
 	"strings"
 
+	"github.com/behzadtaghdisi/asanspart/internal/buildinfo"
 	"github.com/behzadtaghdisi/asanspart/internal/core"
 	"github.com/behzadtaghdisi/asanspart/internal/outbound"
 	"github.com/behzadtaghdisi/asanspart/internal/policy"
@@ -81,8 +82,10 @@ func (s *Server) me(r *http.Request, a *core.Actor) (any, error) {
 	}
 	return struct {
 		*core.AccountView
-		Via string `json:"via"`
-	}{v, a.Via}, nil
+		Via     string `json:"via"`
+		SubPath string `json:"subPath"`
+		Version string `json:"version"`
+	}{v, a.Via, s.subPrefix, buildinfo.Version}, nil
 }
 
 // --- own account -------------------------------------------------------------
@@ -157,7 +160,11 @@ func (s *Server) revokeOthers(r *http.Request, a *core.Actor) (any, error) {
 }
 
 func (s *Server) tokens(r *http.Request, a *core.Actor) (any, error) {
-	return s.svc.APITokens(r.Context(), a)
+	items, err := s.svc.APITokens(r.Context(), a)
+	if items == nil && err == nil {
+		return []core.APIToken{}, nil
+	}
+	return items, err
 }
 
 func (s *Server) createToken(r *http.Request, a *core.Actor) (any, error) {

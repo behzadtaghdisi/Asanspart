@@ -4,10 +4,15 @@ DATE    ?= $(shell date -u +%Y-%m-%dT%H:%M:%SZ)
 PKG     := github.com/behzadtaghdisi/asanspart/internal/buildinfo
 LDFLAGS := -s -w -X $(PKG).Version=$(VERSION) -X $(PKG).Commit=$(COMMIT) -X $(PKG).Date=$(DATE)
 
-.PHONY: build test vet fmt check clean
+.PHONY: build web test vet fmt check clean
 
 build:
 	CGO_ENABLED=0 go build -trimpath -ldflags "$(LDFLAGS)" -o bin/asanspart ./cmd/asanspart
+
+# web rebuilds the interface into web/dist, which the panel embeds.
+# Commit web/dist after changing web/src.
+web:
+	cd web && npm ci --no-audit --no-fund && npm run build
 
 test:
 	go test -race ./...

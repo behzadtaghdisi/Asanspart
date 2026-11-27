@@ -1,0 +1,276 @@
+export type Scope = 'none' | 'own' | 'subtree' | 'all';
+export type Permissions = Record<string, Scope>;
+export type UserStatus = 'active' | 'disabled' | 'limited' | 'expired' | 'on_hold';
+
+export interface Limits {
+  poolMode?: 'allocation' | 'usage';
+  onExhaustion?: 'block_new' | 'suspend_users';
+  refunds?: boolean;
+  trafficMultiplier?: number;
+  maxUsers?: number;
+  maxActiveUsers?: number;
+  maxOnlineUsers?: number;
+  maxUsersPerHour?: number;
+  maxUsersPerDay?: number;
+  maxAllocPerDayBytes?: number;
+  maxSubAccounts?: number;
+  minTrafficBytes?: number;
+  maxTrafficBytes?: number;
+  minDays?: number;
+  maxDays?: number;
+  maxDevices?: number;
+  maxIps?: number;
+  maxSpeedMbps?: number;
+  maxResetsPerUser?: number;
+  allowUnlimitedTraffic?: boolean;
+  allowUnlimitedDays?: boolean;
+  allowOnHold?: boolean;
+  groups?: number[];
+  requireGroup?: boolean;
+  plans?: number[];
+  plansOnly?: boolean;
+  usernamePrefix?: string;
+  usernamePattern?: string;
+}
+
+export interface Admin {
+  id: number;
+  username: string;
+  isOwner: boolean;
+  roleId?: number;
+  roleName?: string;
+  parentId?: number;
+  enabled: boolean;
+  expireAt?: string;
+  pool?: { totalBytes: number; usedBytes: number };
+  limits: Limits;
+  state: 'active' | 'disabled' | 'expired' | 'exhausted';
+  totpEnabled: boolean;
+  note: string;
+  lastLoginAt?: string;
+  createdAt: string;
+  userCount: number;
+}
+
+export interface Me {
+  account: Admin;
+  effective: Limits & { patterns?: string[] };
+  permissions: Permissions;
+  blockedBy?: string;
+  activeUsers: number;
+  subAccounts: number;
+  via: string;
+  subPath: string;
+  version: string;
+}
+
+export interface User {
+  id: number;
+  username: string;
+  ownerId: number;
+  ownerName: string;
+  enabled: boolean;
+  status: UserStatus;
+  subToken: string;
+  vlessUuid: string;
+  trojanPassword: string;
+  ssPassword: string;
+  trafficLimitBytes: number;
+  trafficUsedBytes: number;
+  lifetimeUsedBytes: number;
+  resetStrategy: string;
+  resetIntervalDays?: number;
+  lastResetAt?: string;
+  expireAt?: string;
+  holdDays?: number;
+  firstUsedAt?: string;
+  deviceLimit: number;
+  ipLimit: number;
+  speedDownMbps: number;
+  speedUpMbps: number;
+  planId?: number;
+  nextPlanId?: number;
+  allocatedBytes: number;
+  resetCount: number;
+  note: string;
+  tags: string[];
+  telegramId?: number;
+  email: string;
+  nextResetAt?: string;
+  subRevokedAt?: string;
+  lastOnlineAt?: string;
+  createdAt: string;
+  updatedAt: string;
+  groupIds: number[];
+}
+
+export interface List<T> {
+  items: T[];
+  total: number;
+}
+
+export interface Group {
+  id: number;
+  name: string;
+  note: string;
+  allInbounds: boolean;
+  enabled: boolean;
+  userCount: number;
+  createdAt: string;
+  inboundIds: number[];
+}
+
+export interface Plan {
+  id: number;
+  name: string;
+  trafficLimitBytes: number;
+  durationDays: number;
+  startOnFirstUse: boolean;
+  deviceLimit: number;
+  ipLimit: number;
+  speedDownMbps: number;
+  speedUpMbps: number;
+  resetStrategy: string;
+  resetIntervalDays?: number;
+  groupIds: number[];
+  sortOrder: number;
+  available: boolean;
+  note: string;
+  userCount: number;
+  createdAt: string;
+}
+
+export interface Role {
+  id: number;
+  name: string;
+  builtin: boolean;
+  permissions: Permissions;
+  limits: Limits;
+  accounts: number;
+  createdAt: string;
+}
+
+export interface Inbound {
+  id: number;
+  profileId: number;
+  profileName: string;
+  tag: string;
+  protocol: string;
+  port: number;
+  network: string;
+  security: string;
+  flow?: string;
+}
+
+export interface Profile {
+  id: number;
+  name: string;
+  config: unknown;
+  inbounds: Inbound[];
+  nodeCount: number;
+  createdAt: string;
+}
+
+export interface Node {
+  id: number;
+  name: string;
+  address: string;
+  apiPort: number;
+  country: string;
+  trafficMultiplier: number;
+  enabled: boolean;
+  profileId?: number;
+  inboundIds: number[];
+  note: string;
+  sortOrder: number;
+  connected: boolean;
+  lastSeenAt?: string;
+  lastError?: string;
+  xrayVersion?: string;
+  nodeVersion?: string;
+  trafficUpBytes: number;
+  trafficDownBytes: number;
+  onlineUsers: number;
+  createdAt: string;
+}
+
+export interface Host {
+  id: number;
+  inboundId: number;
+  remark: string;
+  address: string;
+  port: number;
+  sni: string;
+  hostHeader: string;
+  path: string;
+  alpn: string;
+  fingerprint: string;
+  allowInsecure: boolean;
+  enabled: boolean;
+  sortOrder: number;
+}
+
+export interface AuditEntry {
+  id: number;
+  at: string;
+  adminId?: number;
+  adminName: string;
+  action: string;
+  targetType?: string;
+  targetId?: string;
+  targetName?: string;
+  details?: unknown;
+  ip?: string;
+  via?: string;
+}
+
+export interface LedgerEntry {
+  id: number;
+  at: string;
+  kind: string;
+  bytes: number;
+  userId?: number;
+  username?: string;
+  actorId?: number;
+  note?: string;
+}
+
+export interface Session {
+  id: number;
+  ip: string;
+  userAgent: string;
+  createdAt: string;
+  lastSeenAt: string;
+  current: boolean;
+}
+
+export interface ApiToken {
+  id: number;
+  name: string;
+  prefix: string;
+  scopes?: Permissions;
+  allowedIps: string[];
+  expiresAt?: string;
+  lastUsedAt?: string;
+  createdAt: string;
+}
+
+export interface Dashboard {
+  users: {
+    total: number;
+    active: number;
+    disabled: number;
+    limited: number;
+    expired: number;
+    onHold: number;
+    online: number;
+    expiringSoon: number;
+    lowTraffic: number;
+  };
+  trafficUsedBytes: number;
+  lifetimeUsedBytes: number;
+  daily: { day: string; upBytes: number; downBytes: number }[];
+  nodes?: { total: number; connected: number; disabled: number; onlineUsers: number; upBytes: number; downBytes: number };
+  onlineWindowSeconds: number;
+  expiringSoonDays: number;
+}

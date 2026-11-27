@@ -7,9 +7,9 @@
 *.out
 coverage.*
 
-# Frontend (phase 1)
+# Frontend (web/dist is committed so the panel builds without Node.js)
 node_modules/
-/web/dist/
+
 
 # Local configuration and secrets
 .env
