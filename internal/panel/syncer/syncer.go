@@ -1,0 +1,136 @@
+// Package syncer keeps nodes in line with the panel. Every few seconds it
+// applies time-based changes to users, then for each node: reads its status,
+// pushes the desired state when the node's differs, and collects its traffic.
+package syncer
+
+import (
+	"context"
+	"errors"
+	"log/slog"
+	"sync"
+	"time"
+
+	"github.com/behzadtaghdisi/asanspart/internal/core"
+	"github.com/behzadtaghdisi/asanspart/internal/node/client"
+	"github.com/behzadtaghdisi/asanspart/internal/node/nodeapi"
+)
+
+// Syncer runs the sync loop.
+type Syncer struct {
+	svc      *core.Service
+	log      *slog.Logger
+	Interval time.Duration
+
+	mu      sync.Mutex
+	clients map[int64]cached
+}
+
+type cached struct {
+	address string
+	key     nodeapi.Key
+	c       *client.Client
+}
+
+// New returns a syncer with a 10-second interval.
+func New(svc *core.Service, log *slog.Logger) *Syncer {
+	if log == nil {
+		log = slog.Default()
+	}
+	return &Syncer{svc: svc, log: log, Interval: 10 * time.Second, clients: map[int64]cached{}}
+}
+
+// Run syncs until ctx ends.
+func (s *Syncer) Run(ctx context.Context) {
+	t := time.NewTicker(s.Interval)
+	defer t.Stop()
+	for {
+		s.Tick(ctx)
+		select {
+		case <-ctx.Done():
+			return
+		case <-t.C:
+		}
+	}
+}
+
+// Tick does one round.
+func (s *Syncer) Tick(ctx context.Context) {
+	if err := s.svc.Maintenance(ctx); err != nil {
+		s.log.Error("maintenance", "error", err)
+	}
+	targets, err := s.svc.NodeTargets(ctx)
+	if err != nil {
+		s.log.Error("list nodes", "error", err)
+		return
+	}
+	var wg sync.WaitGroup
+	sem := make(chan struct{}, 16)
+	for _, t := range targets {
+		wg.Add(1)
+		sem <- struct{}{}
+		go func(t core.NodeTarget) {
+			defer wg.Done()
+			defer func() { <-sem }()
+			s.SyncNode(ctx, t)
+		}(t)
+	}
+	wg.Wait()
+}
+
+func (s *Syncer) client(t core.NodeTarget) *client.Client {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	if c, ok := s.clients[t.ID]; ok && c.address == t.Address && c.key == t.Key {
+		return c.c
+	}
+	if old, ok := s.clients[t.ID]; ok {
+		old.c.Close()
+	}
+	c := client.New(t.Address, t.Key)
+	s.clients[t.ID] = cached{address: t.Address, key: t.Key, c: c}
+	return c
+}
+
+// SyncNode syncs one node.
+func (s *Syncer) SyncNode(ctx context.Context, t core.NodeTarget) {
+	ctx, cancel := context.WithTimeout(ctx, 45*time.Second)
+	defer cancel()
+	c := s.client(t)
+
+	st, err := c.Status(ctx)
+	if err != nil {
+		s.record(ctx, t, nil, err)
+		return
+	}
+	state, hash, err := s.svc.DesiredState(ctx, t.ID)
+	switch {
+	case errors.Is(err, core.ErrNoProfile):
+		st.LastError = "the node has no profile"
+	case err != nil:
+		s.log.Error("desired state", "node", t.Name, "error", err)
+	case st.StateHash != hash:
+		if res, err := c.Apply(ctx, nodeapi.ApplyRequest{State: state, Hash: hash}); err != nil {
+			st.LastError = err.Error()
+			s.log.Warn("apply", "node", t.Name, "error", err)
+		} else {
+			st.StateHash, st.LastError = hash, ""
+			if res.Restarted {
+				s.log.Info("node restarted Xray", "node", t.Name)
+			}
+		}
+	}
+
+	tr, err := c.Traffic(ctx, t.Batch)
+	if err != nil {
+		s.log.Warn("traffic", "node", t.Name, "error", err)
+	} else if err := s.svc.ApplyTraffic(ctx, t.ID, core.TrafficReport{Batch: tr.Batch, Users: tr.Users, Online: tr.Online}); err != nil {
+		s.log.Error("save traffic", "node", t.Name, "error", err)
+	}
+	s.record(ctx, t, st, nil)
+}
+
+func (s *Syncer) record(ctx context.Context, t core.NodeTarget, st *nodeapi.Status, callErr error) {
+	if err := s.svc.RecordNodeStatus(ctx, t.ID, st, callErr); err != nil {
+		s.log.Error("record node status", "node", t.Name, "error", err)
+	}
+}

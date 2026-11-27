@@ -3,6 +3,7 @@ package api
 import (
 	"bytes"
 	"context"
+	"encoding/base64"
 	"encoding/json"
 	"io"
 	"net/http"
@@ -11,11 +12,13 @@ import (
 	"net/url"
 	"os"
 	"strconv"
+	"strings"
 	"testing"
 
 	"github.com/behzadtaghdisi/asanspart/internal/auth"
 	"github.com/behzadtaghdisi/asanspart/internal/core"
 	"github.com/behzadtaghdisi/asanspart/internal/db/dbtest"
+	"github.com/behzadtaghdisi/asanspart/internal/node/agent"
 )
 
 const base = "/k3j9x"
@@ -286,5 +289,54 @@ func TestBearerTokenAndTwoFactor(t *testing.T) {
 	expect(t, status, body, http.StatusOK, "")
 	if n := len(body["items"].([]any)); n != 2 {
 		t.Fatalf("sessions %d", n)
+	}
+}
+
+func TestNodesAndSubscriptionOverHTTP(t *testing.T) {
+	ts := newTestServer(t)
+	c := ts.client()
+	c.login("owner", "owner-password-1")
+
+	cfg := `{"inbounds": [{"tag": "v", "port": 443, "protocol": "vless", "settings": {"decryption": "none"}}],
+		"outbounds": [{"protocol": "freedom"}]}`
+	status, body := c.do("POST", base+"/api/profiles", map[string]any{"name": "p", "config": json.RawMessage(cfg)}, true)
+	expect(t, status, body, http.StatusCreated, "")
+	profileID := body["id"]
+
+	key, err := agent.Init(t.TempDir(), 62050)
+	if err != nil {
+		t.Fatal(err)
+	}
+	status, body = c.do("POST", base+"/api/nodes", map[string]any{"name": "de", "address": "203.0.113.5", "key": key.Encode(), "profileId": profileID}, true)
+	expect(t, status, body, http.StatusCreated, "")
+	if _, leaked := body["secret"]; leaked {
+		t.Fatal("the node secret must never be returned")
+	}
+	status, body = c.do("GET", base+"/api/inbounds", nil, false)
+	expect(t, status, body, http.StatusOK, "")
+
+	status, body = c.do("POST", base+"/api/users", map[string]any{"username": "subuser", "trafficLimitBytes": 5 << 30, "days": 30}, true)
+	expect(t, status, body, http.StatusCreated, "")
+	token := body["subToken"].(string)
+
+	res, err := http.Get(ts.srv.URL + "/sub/" + token)
+	if err != nil {
+		t.Fatal(err)
+	}
+	raw, _ := io.ReadAll(res.Body)
+	res.Body.Close()
+	if res.StatusCode != http.StatusOK || !strings.HasPrefix(res.Header.Get("Subscription-Userinfo"), "upload=0; download=0; total=5368709120; expire=") {
+		t.Fatalf("subscription %d %v", res.StatusCode, res.Header)
+	}
+	links, err := base64.StdEncoding.DecodeString(string(raw))
+	if err != nil || !strings.HasPrefix(string(links), "vless://") || !strings.Contains(string(links), "@203.0.113.5:443") {
+		t.Fatalf("body %q %v", links, err)
+	}
+	for _, p := range []string{"/sub/unknown-token", base + "/sub/" + token} {
+		res, _ := http.Get(ts.srv.URL + p)
+		res.Body.Close()
+		if res.StatusCode != http.StatusNotFound {
+			t.Fatalf("%s: %d", p, res.StatusCode)
+		}
 	}
 }

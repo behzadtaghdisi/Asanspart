@@ -83,8 +83,18 @@ curl -s -H "Authorization: Bearer $TOKEN" "$BASE/users?status=active&sort=expire
 ### گروه‌ها و پلن‌ها
 | درخواست | کار |
 |---|---|
-| `GET/POST /api/groups` · `PUT/DELETE /api/groups/{id}` | `{name, note, allInbounds, enabled}` |
+| `GET/POST /api/groups` · `PUT/DELETE /api/groups/{id}` | `{name, note, allInbounds, inboundIds, enabled}`؛ کاربرهای گروه به اینباندهای `inboundIds` دسترسی دارند، یا با `allInbounds` به همه |
 | `GET/POST /api/plans` · `PUT/DELETE /api/plans/{id}` | `{name, trafficLimitBytes, durationDays, startOnFirstUse, deviceLimit, ipLimit, speedDownMbps, speedUpMbps, resetStrategy, resetIntervalDays, groupIds, sortOrder, available}` |
+
+### پروفایل‌ها، اینباندها، نودها و Hostها
+| درخواست | کار |
+|---|---|
+| `GET/POST /api/profiles` · `GET/PUT/DELETE /api/profiles/{id}` | `{name, config}`. `config` یک کانفیگ کامل Xray است. اینباندهای VLESS، VMess، Trojan، Shadowsocks و Hysteria کاربرهای پنل را می‌گیرند؛ `clients` داخلشان نادیده گرفته می‌شود. هر اینباند `tag` یکتا می‌خواهد. بخش `api` و آمار را خود نود اضافه می‌کند. |
+| `GET /api/inbounds` | همه‌ی اینباندهای مدیریت‌شده با `id`، `profileId`، `tag`، `protocol`، `port`، `network`، `security` |
+| `GET/POST /api/nodes` · `GET/PUT/DELETE /api/nodes/{id}` | `{name, address, key, profileId, inboundIds, country, trafficMultiplier, enabled, note, sortOrder}`. `key` همان کلیدی است که `asanspart node init` چاپ می‌کند (`asnode1.…`). در `PUT` اگر `key` خالی باشد، کلید قبلی می‌ماند. `inboundIds` خالی یعنی همه‌ی اینباندهای پروفایل. پاسخ وضعیت اتصال را دارد: `connected`، `lastSeenAt`، `lastError`، `xrayVersion`، `trafficUpBytes`، `trafficDownBytes`، `onlineUsers`. راز نود هیچ‌وقت برگردانده نمی‌شود. |
+| `GET/POST /api/hosts` · `PUT/DELETE /api/hosts/{id}` | `{inboundId, remark, address, port, sni, hostHeader, path, alpn, fingerprint, allowInsecure, enabled, sortOrder}`. هر Host یک خط در سابسکریپشن است، مثلاً با دامنه یا CDN. اگر اینباندی Host نداشته باشد، برای هر نود یک خط با آدرس نود و پورت اینباند ساخته می‌شود. |
+
+پنل هر ۱۰ ثانیه با هر نود همگام می‌شود: کاربرهای مجاز را می‌فرستد، ترافیک را می‌گیرد و حجم، انقضا و ریست‌ها را اعمال می‌کند. کاربری که غیرفعال، منقضی یا تمام‌حجم شود، در همگام‌سازی بعدی از نود حذف می‌شود.
 
 ### کاربرها
 | درخواست | کار |
@@ -105,3 +115,13 @@ curl -s -H "Authorization: Bearer $TOKEN" "$BASE/users?status=active&sort=expire
 | `GET /api/audit` | لاگ فعالیت: `adminId`، `action`، `before`، `limit` |
 | `POST /api/tools/parse-outbound` | `{input}`: لینک، چند لینک، سابسکریپشن یا JSON ← جزئیات، هشدارها، هسته و کانفیگ هر اوت‌باند |
 | `GET /api/health` | وضعیت و نسخه |
+
+## سابسکریپشن
+
+لینک سابسکریپشن هر کاربر **بیرون از مسیر مخفی** است: `https://PANEL:PORT/sub/<subToken>`. مسیرش را `subPath` در کانفیگ پنل تعیین می‌کند. با `"subPath": "/"` لینک‌ها شکل `https://PANEL/<subToken>` می‌گیرند، مثل Remnawave، تا لینک‌های قدیمی بعد از انتقال کار کنند.
+
+- بدنه: لینک‌های کاربر، هر خط یکی، به base64
+- `Subscription-Userinfo: upload=…; download=…; total=…; expire=…`
+- `Profile-Title` (از `subTitle` در کانفیگ پنل) و `Profile-Update-Interval: 12`
+- اگر کاربر غیرفعال، منقضی یا تمام‌حجم باشد، یک لینک بی‌اثر با پیام دلیل برمی‌گردد. اپ کاربر دلیل را می‌بیند، مثل «⛔ حجم تمام شده».
+- توکن ناشناخته جواب 404 می‌دهد. `POST /api/users/{id}/revoke` توکن و رمزها را عوض می‌کند.

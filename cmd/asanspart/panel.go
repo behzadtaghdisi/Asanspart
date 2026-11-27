@@ -21,6 +21,7 @@ import (
 	"github.com/behzadtaghdisi/asanspart/internal/core"
 	"github.com/behzadtaghdisi/asanspart/internal/db"
 	"github.com/behzadtaghdisi/asanspart/internal/panel/api"
+	"github.com/behzadtaghdisi/asanspart/internal/panel/syncer"
 	"github.com/behzadtaghdisi/asanspart/internal/policy"
 )
 
@@ -105,13 +106,16 @@ func panelRun(args []string) error {
 	}
 
 	srv := &http.Server{
-		Addr:              c.Listen,
-		Handler:           api.New(svc, api.Options{BasePath: c.BasePath, TrustProxy: c.TrustProxy, Logger: log}).Handler(),
+		Addr: c.Listen,
+		Handler: api.New(svc, api.Options{BasePath: c.BasePath, TrustProxy: c.TrustProxy, SubPath: c.SubPath,
+			SubTitle: c.SubTitle, Logger: log}).Handler(),
 		ReadHeaderTimeout: 10 * time.Second,
 		ReadTimeout:       30 * time.Second,
 		WriteTimeout:      60 * time.Second,
 		IdleTimeout:       2 * time.Minute,
 	}
+	go syncer.New(svc, log).Run(ctx)
+
 	errc := make(chan error, 1)
 	go func() {
 		log.Info("panel listening", "version", buildinfo.Version, "addr", c.Listen, "tls", c.TLSCert != "")

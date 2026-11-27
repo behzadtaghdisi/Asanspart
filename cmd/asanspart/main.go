@@ -25,6 +25,13 @@ Commands:
   panel run [-config path]     run the panel (migrates the database first)
   db migrate [-config path]    apply database migrations
 
+  node init [-data-dir dir] [-port n]
+                               create the node's certificate and secret and
+                               print the node key for the panel
+  node run [-data-dir dir] [-listen addr] [-panel-ip list]
+                               run the node (Xray is built in)
+  node key [-data-dir dir]     print the node key again
+
   admin create-owner -username name [-password pw] [-config path]
                                create an owner account; prints the password
   admin reset-password -username name [-password pw] [-disable-2fa] [-config path]
@@ -76,6 +83,16 @@ func run(args []string, stdin io.Reader, stdout io.Writer) error {
 			return panelRun(args[2:])
 		}
 		return errors.New("usage: asanspart panel init|run")
+	case "node":
+		switch sub {
+		case "init":
+			return nodeInit(args[2:], stdout)
+		case "run":
+			return nodeRun(args[2:])
+		case "key":
+			return nodeKey(args[2:], stdout)
+		}
+		return errors.New("usage: asanspart node init|run|key")
 	case "db":
 		if sub == "migrate" {
 			return dbMigrate(args[2:], stdout)

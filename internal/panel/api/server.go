@@ -40,16 +40,22 @@ type Options struct {
 	// TrustProxy reads the client address from X-Forwarded-For and the scheme
 	// from X-Forwarded-Proto.
 	TrustProxy bool
-	Logger     *slog.Logger
+	// SubPath is where subscription links live, outside the secret path:
+	// "/sub" gives /sub/TOKEN, "/" gives /TOKEN. Empty means "/sub".
+	SubPath string
+	// SubTitle is the profile name client apps show.
+	SubTitle string
+	Logger   *slog.Logger
 }
 
 // Server serves the API.
 type Server struct {
-	svc  *core.Service
-	opt  Options
-	log  *slog.Logger
-	mux  *http.ServeMux
-	base string
+	svc       *core.Service
+	opt       Options
+	log       *slog.Logger
+	mux       *http.ServeMux
+	base      string
+	subPrefix string
 }
 
 // New returns an API server.
@@ -57,6 +63,16 @@ func New(svc *core.Service, opt Options) *Server {
 	s := &Server{svc: svc, opt: opt, log: opt.Logger, mux: http.NewServeMux(), base: strings.TrimSuffix(opt.BasePath, "/")}
 	if s.log == nil {
 		s.log = slog.Default()
+	}
+	s.subPrefix = opt.SubPath
+	if s.subPrefix == "" {
+		s.subPrefix = "/sub"
+	}
+	if s.subPrefix != "/" {
+		s.subPrefix = strings.TrimSuffix(s.subPrefix, "/")
+	}
+	if s.opt.SubTitle == "" {
+		s.opt.SubTitle = "Asanspart"
 	}
 	s.routes()
 	return s
@@ -73,6 +89,12 @@ func (s *Server) Handler() http.Handler {
 			}
 		}()
 		path := r.URL.Path
+		if path != s.base && !strings.HasPrefix(path, s.base+"/") {
+			if token, ok := s.subToken(path); ok {
+				s.subscription(w, r, token)
+				return
+			}
+		}
 		if s.base != "" {
 			if path != s.base && !strings.HasPrefix(path, s.base+"/") {
 				w.WriteHeader(http.StatusNotFound)
@@ -161,6 +183,7 @@ func (s *Server) routes() {
 	m.HandleFunc("POST /api/users/{id}/reset", s.authed(s.resetUser))
 	m.HandleFunc("POST /api/users/{id}/revoke", s.authed(s.revokeUser))
 
+	s.nodeRoutes()
 	m.HandleFunc("GET /api/audit", s.authed(s.listAudit))
 	m.HandleFunc("POST /api/tools/parse-outbound", s.authed(s.parseOutbound))
 

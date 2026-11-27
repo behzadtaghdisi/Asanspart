@@ -1,0 +1,115 @@
+// Package client is the panel's side of the node API. It trusts exactly the
+// certificate named in the node key, so no certificate authority is needed
+// and nobody else can pose as the node.
+package client
+
+import (
+	"bytes"
+	"context"
+	"crypto/sha256"
+	"crypto/subtle"
+	"crypto/tls"
+	"crypto/x509"
+	"encoding/hex"
+	"encoding/json"
+	"errors"
+	"fmt"
+	"io"
+	"net"
+	"net/http"
+	"strconv"
+	"time"
+
+	"github.com/behzadtaghdisi/asanspart/internal/node/nodeapi"
+)
+
+// Client calls one node.
+type Client struct {
+	base   string
+	secret string
+	http   *http.Client
+}
+
+// New returns a client for the node at address with key.
+func New(address string, key nodeapi.Key) *Client {
+	want, _ := hex.DecodeString(key.CertSHA256)
+	tlsCfg := &tls.Config{
+		MinVersion: tls.VersionTLS13,
+		// The certificate is self-signed; it is checked by its hash below.
+		InsecureSkipVerify: true, //nolint:gosec
+		VerifyPeerCertificate: func(raw [][]byte, _ [][]*x509.Certificate) error {
+			if len(raw) == 0 {
+				return errors.New("node sent no certificate")
+			}
+			sum := sha256.Sum256(raw[0])
+			if subtle.ConstantTimeCompare(sum[:], want) != 1 {
+				return errors.New("node certificate does not match the node key")
+			}
+			return nil
+		},
+	}
+	tr := &http.Transport{
+		TLSClientConfig:     tlsCfg,
+		DialContext:         (&net.Dialer{Timeout: 10 * time.Second}).DialContext,
+		TLSHandshakeTimeout: 10 * time.Second,
+		MaxIdleConnsPerHost: 2,
+		IdleConnTimeout:     time.Minute,
+	}
+	return &Client{
+		base:   "https://" + net.JoinHostPort(address, strconv.Itoa(key.Port)),
+		secret: key.Secret,
+		http:   &http.Client{Transport: tr, Timeout: 60 * time.Second},
+	}
+}
+
+func (c *Client) do(ctx context.Context, method, path string, body, out any) error {
+	var rd io.Reader
+	if body != nil {
+		b, err := json.Marshal(body)
+		if err != nil {
+			return err
+		}
+		rd = bytes.NewReader(b)
+	}
+	req, err := http.NewRequestWithContext(ctx, method, c.base+path, rd)
+	if err != nil {
+		return err
+	}
+	req.Header.Set("Authorization", "Bearer "+c.secret)
+	req.Header.Set("Content-Type", "application/json")
+	res, err := c.http.Do(req)
+	if err != nil {
+		return err
+	}
+	defer res.Body.Close()
+	if res.StatusCode != http.StatusOK {
+		var e nodeapi.Error
+		json.NewDecoder(io.LimitReader(res.Body, 64<<10)).Decode(&e) //nolint:errcheck
+		if e.Error == "" {
+			e.Error = res.Status
+		}
+		return fmt.Errorf("node: %s", e.Error)
+	}
+	return json.NewDecoder(res.Body).Decode(out)
+}
+
+// Status asks the node how it is.
+func (c *Client) Status(ctx context.Context) (*nodeapi.Status, error) {
+	var st nodeapi.Status
+	return &st, c.do(ctx, http.MethodGet, "/v1/status", nil, &st)
+}
+
+// Apply pushes the desired state.
+func (c *Client) Apply(ctx context.Context, req nodeapi.ApplyRequest) (*nodeapi.ApplyResponse, error) {
+	var res nodeapi.ApplyResponse
+	return &res, c.do(ctx, http.MethodPost, "/v1/apply", req, &res)
+}
+
+// Traffic acknowledges the last saved batch and fetches the next.
+func (c *Client) Traffic(ctx context.Context, ack uint64) (*nodeapi.TrafficResponse, error) {
+	var res nodeapi.TrafficResponse
+	return &res, c.do(ctx, http.MethodPost, "/v1/traffic", nodeapi.TrafficRequest{Ack: ack}, &res)
+}
+
+// Close releases idle connections.
+func (c *Client) Close() { c.http.CloseIdleConnections() }

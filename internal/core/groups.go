@@ -20,22 +20,29 @@ type Group struct {
 	Enabled     bool      `json:"enabled"`
 	UserCount   int       `json:"userCount"`
 	CreatedAt   time.Time `json:"createdAt"`
+	// InboundIDs are the inbounds the group gives, unless AllInbounds.
+	InboundIDs []int64 `json:"inboundIds"`
 }
 
 // GroupInput creates or replaces a group.
 type GroupInput struct {
-	Name        string `json:"name"`
-	Note        string `json:"note"`
-	AllInbounds bool   `json:"allInbounds"`
-	Enabled     *bool  `json:"enabled"`
+	Name        string  `json:"name"`
+	Note        string  `json:"note"`
+	AllInbounds bool    `json:"allInbounds"`
+	InboundIDs  []int64 `json:"inboundIds"`
+	Enabled     *bool   `json:"enabled"`
 }
 
 const groupSelect = `SELECT g.id, g.name, g.note, g.all_inbounds, g.enabled, g.created_at,
-	(SELECT count(*) FROM user_groups ug WHERE ug.group_id = g.id) FROM groups g`
+	(SELECT count(*) FROM user_groups ug WHERE ug.group_id = g.id),
+	array(SELECT gi.inbound_id FROM group_inbounds gi WHERE gi.group_id = g.id ORDER BY gi.inbound_id) FROM groups g`
 
 func scanGroup(row pgx.Row) (*Group, error) {
 	var g Group
-	err := row.Scan(&g.ID, &g.Name, &g.Note, &g.AllInbounds, &g.Enabled, &g.CreatedAt, &g.UserCount)
+	err := row.Scan(&g.ID, &g.Name, &g.Note, &g.AllInbounds, &g.Enabled, &g.CreatedAt, &g.UserCount, &g.InboundIDs)
+	if g.InboundIDs == nil {
+		g.InboundIDs = []int64{}
+	}
 	return &g, err
 }
 
@@ -106,6 +113,9 @@ func (s *Service) CreateGroup(ctx context.Context, a *Actor, in GroupInput) (*Gr
 			in.Name, in.Note, in.AllInbounds, enabled).Scan(&id); err != nil {
 			return uniqueViolation(err, "name", "a group with this name already exists")
 		}
+		if err := setGroupInbounds(ctx, tx, id, in.InboundIDs); err != nil {
+			return err
+		}
 		return audit(ctx, tx, a, "group.create", "group", id, in.Name, nil)
 	})
 	if err != nil {
@@ -139,6 +149,9 @@ func (s *Service) UpdateGroup(ctx context.Context, a *Actor, id int64, in GroupI
 		}
 		if tag.RowsAffected() == 0 {
 			return errNotFound("group")
+		}
+		if err := setGroupInbounds(ctx, tx, id, in.InboundIDs); err != nil {
+			return err
 		}
 		return audit(ctx, tx, a, "group.update", "group", id, in.Name, nil)
 	})
@@ -190,4 +203,19 @@ func uniqueIDs(ids []int64) []int64 {
 		}
 	}
 	return out
+}
+
+func setGroupInbounds(ctx context.Context, q querier, groupID int64, ids []int64) error {
+	ids = uniqueIDs(ids)
+	if err := checkInboundsExist(ctx, q, "inboundIds", ids); err != nil {
+		return err
+	}
+	if _, err := q.Exec(ctx, "DELETE FROM group_inbounds WHERE group_id = $1", groupID); err != nil {
+		return err
+	}
+	if len(ids) == 0 {
+		return nil
+	}
+	_, err := q.Exec(ctx, "INSERT INTO group_inbounds (group_id, inbound_id) SELECT $1, unnest($2::bigint[])", groupID, ids)
+	return err
 }

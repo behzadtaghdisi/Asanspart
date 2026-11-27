@@ -1,0 +1,175 @@
+package xrayconf
+
+import (
+	"encoding/base64"
+	"encoding/json"
+	"errors"
+	"strings"
+
+	"golang.org/x/crypto/curve25519"
+
+	"github.com/behzadtaghdisi/asanspart/internal/outbound"
+)
+
+// serverStream is the part of an inbound's streamSettings a client needs.
+type serverStream struct {
+	Network     string `json:"network"`
+	Security    string `json:"security"`
+	TLSSettings struct {
+		ServerName string   `json:"serverName"`
+		ALPN       []string `json:"alpn"`
+	} `json:"tlsSettings"`
+	RealitySettings struct {
+		ServerNames []string `json:"serverNames"`
+		PrivateKey  string   `json:"privateKey"`
+		ShortIDs    []string `json:"shortIds"`
+	} `json:"realitySettings"`
+	RawSettings *struct {
+		Header *struct {
+			Type    string `json:"type"`
+			Request *struct {
+				Path    []string            `json:"path"`
+				Headers map[string][]string `json:"headers"`
+			} `json:"request"`
+		} `json:"header"`
+	} `json:"rawSettings"`
+	TCPSettings *struct {
+		Header *struct {
+			Type    string `json:"type"`
+			Request *struct {
+				Path    []string            `json:"path"`
+				Headers map[string][]string `json:"headers"`
+			} `json:"request"`
+		} `json:"header"`
+	} `json:"tcpSettings"`
+	WSSettings struct {
+		Path    string            `json:"path"`
+		Host    string            `json:"host"`
+		Headers map[string]string `json:"headers"`
+	} `json:"wsSettings"`
+	HTTPUpgradeSettings struct {
+		Path string `json:"path"`
+		Host string `json:"host"`
+	} `json:"httpupgradeSettings"`
+	XHTTPSettings struct {
+		Path string `json:"path"`
+		Host string `json:"host"`
+		Mode string `json:"mode"`
+	} `json:"xhttpSettings"`
+	GRPCSettings struct {
+		ServiceName string `json:"serviceName"`
+	} `json:"grpcSettings"`
+	FinalMask json.RawMessage `json:"finalmask"`
+}
+
+// RealityPublicKey derives the public key clients need from a REALITY
+// private key.
+func RealityPublicKey(privateKey string) (string, error) {
+	priv, err := base64.RawURLEncoding.DecodeString(strings.TrimRight(privateKey, "="))
+	if err != nil || len(priv) != 32 {
+		return "", errors.New("invalid REALITY private key")
+	}
+	pub, err := curve25519.X25519(priv, curve25519.Basepoint)
+	if err != nil {
+		return "", err
+	}
+	return base64.RawURLEncoding.EncodeToString(pub), nil
+}
+
+// ClientSpec returns how a user connects to an inbound at address:port: the
+// outbound a client app needs, which the subscription turns into a link.
+func ClientSpec(in *Inbound, c Client, address string, port int) (*outbound.Spec, error) {
+	var raw struct {
+		Settings struct {
+			Decryption string `json:"decryption"`
+			Password   string `json:"password"`
+		} `json:"settings"`
+		StreamSettings serverStream `json:"streamSettings"`
+	}
+	if err := json.Unmarshal(in.Raw, &raw); err != nil {
+		return nil, err
+	}
+	st := raw.StreamSettings
+	s := &outbound.Spec{Server: address, Port: port}
+
+	switch in.Protocol {
+	case VLESS:
+		if d := raw.Settings.Decryption; d != "" && d != "none" {
+			return nil, errors.New("VLESS encryption needs the client key, which the server config does not hold")
+		}
+		s.Protocol, s.UUID, s.Flow = outbound.VLESS, c.UUID, in.Flow
+	case VMess:
+		s.Protocol, s.UUID = outbound.VMess, c.UUID
+	case Trojan:
+		s.Protocol, s.Password = outbound.Trojan, c.Password
+	case Shadowsocks:
+		s.Protocol, s.Method = outbound.Shadowsocks, in.SSMethod
+		s.Password = SSUserKey(in.SSMethod, c.SSKey)
+		if _, is2022 := ss2022KeyLen[in.SSMethod]; is2022 {
+			// Multi-user 2022: the client sends the server key and its own.
+			s.Password = raw.Settings.Password + ":" + s.Password
+		}
+		return s, nil
+	case Hysteria:
+		s.Protocol, s.Password = outbound.Hysteria2, c.Password
+		s.TLS = &outbound.TLS{ServerName: st.TLSSettings.ServerName, ALPN: st.TLSSettings.ALPN}
+		s.FinalMask = st.FinalMask
+		return s, nil
+	default:
+		return nil, errors.New("protocol " + in.Protocol + " has no client link")
+	}
+
+	t := &outbound.Transport{Type: in.Network}
+	switch in.Network {
+	case "tcp":
+		hdr := st.RawSettings
+		if hdr == nil {
+			hdr = st.TCPSettings
+		}
+		if hdr != nil && hdr.Header != nil && hdr.Header.Type == "http" {
+			t.HeaderType = "http"
+			if req := hdr.Header.Request; req != nil {
+				t.Path = strings.Join(req.Path, ",")
+				t.Host = strings.Join(req.Headers["Host"], ",")
+			}
+		}
+	case "ws":
+		t.Path, t.Host = st.WSSettings.Path, st.WSSettings.Host
+		if t.Host == "" {
+			t.Host = st.WSSettings.Headers["Host"]
+		}
+	case "httpupgrade":
+		t.Path, t.Host = st.HTTPUpgradeSettings.Path, st.HTTPUpgradeSettings.Host
+	case "xhttp":
+		t.Path, t.Host, t.Mode = st.XHTTPSettings.Path, st.XHTTPSettings.Host, st.XHTTPSettings.Mode
+	case "grpc":
+		t.ServiceName = st.GRPCSettings.ServiceName
+	case "kcp":
+	default:
+		return nil, errors.New("transport " + in.Network + " has no client link")
+	}
+	s.Transport = t
+	s.FinalMask = st.FinalMask
+
+	switch in.Security {
+	case "tls":
+		s.TLS = &outbound.TLS{ServerName: st.TLSSettings.ServerName, ALPN: st.TLSSettings.ALPN, Fingerprint: "chrome"}
+	case "reality":
+		pub, err := RealityPublicKey(st.RealitySettings.PrivateKey)
+		if err != nil {
+			return nil, err
+		}
+		r := &outbound.TLS{Reality: true, PublicKey: pub, Fingerprint: "chrome"}
+		if len(st.RealitySettings.ServerNames) > 0 {
+			r.ServerName = st.RealitySettings.ServerNames[0]
+		}
+		for _, id := range st.RealitySettings.ShortIDs {
+			if id != "" {
+				r.ShortID = id
+				break
+			}
+		}
+		s.TLS = r
+	}
+	return s, nil
+}

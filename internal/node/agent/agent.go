@@ -1,0 +1,417 @@
+// Package agent is the node service: an HTTPS API the panel calls to push the
+// desired state and collect traffic, in front of the embedded Xray engine.
+package agent
+
+import (
+	"context"
+	"crypto/ecdsa"
+	"crypto/elliptic"
+	"crypto/rand"
+	"crypto/sha256"
+	"crypto/subtle"
+	"crypto/tls"
+	"crypto/x509"
+	"crypto/x509/pkix"
+	"encoding/base64"
+	"encoding/binary"
+	"encoding/hex"
+	"encoding/json"
+	"encoding/pem"
+	"errors"
+	"io"
+	"log/slog"
+	"math/big"
+	"net"
+	"net/http"
+	"net/netip"
+	"os"
+	"path/filepath"
+	"runtime"
+	"strings"
+	"sync"
+	"time"
+
+	"github.com/behzadtaghdisi/asanspart/internal/buildinfo"
+	"github.com/behzadtaghdisi/asanspart/internal/node/engine"
+	"github.com/behzadtaghdisi/asanspart/internal/node/nodeapi"
+)
+
+// Files in the data directory.
+const (
+	certFile    = "node.crt"
+	keyFile     = "node.key"
+	secretFile  = "secret"
+	stateFile   = "state.json"
+	trafficFile = "traffic.json"
+)
+
+// Config configures the node service.
+type Config struct {
+	// Listen is the API address, such as ":62050".
+	Listen string
+	// DataDir holds the certificate, secret, last state and unsaved traffic.
+	DataDir string
+	// PanelIPs, when set, are the only addresses allowed to call the API.
+	PanelIPs []string
+	Logger   *slog.Logger
+}
+
+// Init creates the node's certificate and secret if they do not exist and
+// returns the node key for a given API port.
+func Init(dataDir string, port int) (nodeapi.Key, error) {
+	if err := os.MkdirAll(dataDir, 0o700); err != nil {
+		return nodeapi.Key{}, err
+	}
+	certPath := filepath.Join(dataDir, certFile)
+	if _, err := os.Stat(certPath); errors.Is(err, os.ErrNotExist) {
+		if err := writeCert(dataDir); err != nil {
+			return nodeapi.Key{}, err
+		}
+	}
+	secretPath := filepath.Join(dataDir, secretFile)
+	if _, err := os.Stat(secretPath); errors.Is(err, os.ErrNotExist) {
+		b := make([]byte, 32)
+		if _, err := rand.Read(b); err != nil {
+			return nodeapi.Key{}, err
+		}
+		if err := os.WriteFile(secretPath, []byte(base64.RawURLEncoding.EncodeToString(b)), 0o600); err != nil {
+			return nodeapi.Key{}, err
+		}
+	}
+	return LoadKey(dataDir, port)
+}
+
+// LoadKey returns the node key of an initialized data directory.
+func LoadKey(dataDir string, port int) (nodeapi.Key, error) {
+	certPEM, err := os.ReadFile(filepath.Join(dataDir, certFile))
+	if err != nil {
+		return nodeapi.Key{}, err
+	}
+	block, _ := pem.Decode(certPEM)
+	if block == nil {
+		return nodeapi.Key{}, errors.New("node.crt is not a PEM certificate")
+	}
+	secret, err := os.ReadFile(filepath.Join(dataDir, secretFile))
+	if err != nil {
+		return nodeapi.Key{}, err
+	}
+	sum := sha256.Sum256(block.Bytes)
+	return nodeapi.Key{Port: port, CertSHA256: hex.EncodeToString(sum[:]), Secret: strings.TrimSpace(string(secret))}, nil
+}
+
+func writeCert(dataDir string) error {
+	priv, err := ecdsa.GenerateKey(elliptic.P256(), rand.Reader)
+	if err != nil {
+		return err
+	}
+	serial, _ := rand.Int(rand.Reader, new(big.Int).Lsh(big.NewInt(1), 120))
+	tmpl := &x509.Certificate{
+		SerialNumber: serial,
+		Subject:      pkix.Name{CommonName: "asanspart-node"},
+		DNSNames:     []string{"asanspart-node"},
+		NotBefore:    time.Now().Add(-time.Hour),
+		NotAfter:     time.Now().AddDate(30, 0, 0),
+		KeyUsage:     x509.KeyUsageDigitalSignature,
+		ExtKeyUsage:  []x509.ExtKeyUsage{x509.ExtKeyUsageServerAuth},
+	}
+	der, err := x509.CreateCertificate(rand.Reader, tmpl, tmpl, &priv.PublicKey, priv)
+	if err != nil {
+		return err
+	}
+	keyDER, err := x509.MarshalECPrivateKey(priv)
+	if err != nil {
+		return err
+	}
+	if err := os.WriteFile(filepath.Join(dataDir, keyFile), pem.EncodeToMemory(&pem.Block{Type: "EC PRIVATE KEY", Bytes: keyDER}), 0o600); err != nil {
+		return err
+	}
+	return os.WriteFile(filepath.Join(dataDir, certFile), pem.EncodeToMemory(&pem.Block{Type: "CERTIFICATE", Bytes: der}), 0o644)
+}
+
+// Agent is a running node service.
+type Agent struct {
+	cfg     Config
+	log     *slog.Logger
+	engine  *engine.Engine
+	secret  []byte
+	allowed []netip.Prefix
+	started time.Time
+
+	mu        sync.Mutex
+	stateHash string
+	lastApply time.Time
+	lastError string
+	// batch numbers the traffic reports. sent is the traffic in report
+	// batch, kept until the panel acknowledges it; pending is what came in
+	// after it and goes in the next report.
+	batch   uint64
+	sent    map[int64]engine.Traffic
+	pending map[int64]engine.Traffic
+}
+
+type savedTraffic struct {
+	Batch   uint64                   `json:"batch"`
+	Sent    map[int64]engine.Traffic `json:"sent"`
+	Pending map[int64]engine.Traffic `json:"pending"`
+}
+
+type savedState struct {
+	Hash  string       `json:"hash"`
+	State engine.State `json:"state"`
+}
+
+// New loads the node's files and, if the panel pushed a state before, starts
+// Xray with it, so users keep working while the panel is away.
+func New(cfg Config) (*Agent, error) {
+	if cfg.Logger == nil {
+		cfg.Logger = slog.Default()
+	}
+	secret, err := os.ReadFile(filepath.Join(cfg.DataDir, secretFile))
+	if err != nil {
+		return nil, errors.New("the node is not initialized; run: asanspart node init")
+	}
+	a := &Agent{cfg: cfg, log: cfg.Logger, engine: engine.New(), secret: []byte(strings.TrimSpace(string(secret))),
+		started: time.Now(), sent: map[int64]engine.Traffic{}, pending: map[int64]engine.Traffic{}}
+	for _, s := range cfg.PanelIPs {
+		p, err := netip.ParsePrefix(s)
+		if err != nil {
+			addr, err := netip.ParseAddr(s)
+			if err != nil {
+				return nil, errors.New("invalid panel address " + s)
+			}
+			p = netip.PrefixFrom(addr.Unmap(), addr.Unmap().BitLen())
+		}
+		a.allowed = append(a.allowed, p)
+	}
+	var st savedTraffic
+	if readJSON(filepath.Join(cfg.DataDir, trafficFile), &st) == nil {
+		a.batch = st.Batch
+		if st.Sent != nil {
+			a.sent = st.Sent
+		}
+		if st.Pending != nil {
+			a.pending = st.Pending
+		}
+	} else {
+		// A node without saved traffic starts its report numbers at a random
+		// point, so a reinstalled node does not repeat a number the panel
+		// already counted and have that report skipped.
+		var b [4]byte
+		rand.Read(b[:]) //nolint:errcheck
+		a.batch = uint64(binary.BigEndian.Uint32(b[:])) << 16
+	}
+	var saved savedState
+	if readJSON(filepath.Join(cfg.DataDir, stateFile), &saved) == nil && len(saved.State.Config) > 0 {
+		if _, err := a.engine.Apply(context.Background(), saved.State); err != nil {
+			a.lastError = "restoring the last state: " + err.Error()
+			a.log.Error("restore last state", "error", err)
+		} else {
+			a.stateHash = saved.Hash
+		}
+	}
+	return a, nil
+}
+
+func readJSON(path string, v any) error {
+	b, err := os.ReadFile(path)
+	if err != nil {
+		return err
+	}
+	return json.Unmarshal(b, v)
+}
+
+// writeJSONFile writes atomically, so a crash never leaves half a file.
+func writeJSONFile(path string, v any) error {
+	b, err := json.Marshal(v)
+	if err != nil {
+		return err
+	}
+	tmp := path + ".tmp"
+	if err := os.WriteFile(tmp, b, 0o600); err != nil {
+		return err
+	}
+	return os.Rename(tmp, path)
+}
+
+// Handler returns the API handler.
+func (a *Agent) Handler() http.Handler {
+	mux := http.NewServeMux()
+	mux.HandleFunc("GET /v1/status", a.status)
+	mux.HandleFunc("POST /v1/apply", a.apply)
+	mux.HandleFunc("POST /v1/traffic", a.traffic)
+	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		if !a.allowedIP(r.RemoteAddr) {
+			writeJSON(w, http.StatusForbidden, nodeapi.Error{Error: "address not allowed"})
+			return
+		}
+		token, _ := strings.CutPrefix(r.Header.Get("Authorization"), "Bearer ")
+		if subtle.ConstantTimeCompare([]byte(token), a.secret) != 1 {
+			writeJSON(w, http.StatusUnauthorized, nodeapi.Error{Error: "wrong node secret"})
+			return
+		}
+		mux.ServeHTTP(w, r)
+	})
+}
+
+func (a *Agent) allowedIP(remote string) bool {
+	if len(a.allowed) == 0 {
+		return true
+	}
+	host, _, err := net.SplitHostPort(remote)
+	if err != nil {
+		return false
+	}
+	addr, err := netip.ParseAddr(host)
+	if err != nil {
+		return false
+	}
+	for _, p := range a.allowed {
+		if p.Contains(addr.Unmap()) {
+			return true
+		}
+	}
+	return false
+}
+
+func writeJSON(w http.ResponseWriter, status int, v any) {
+	w.Header().Set("Content-Type", "application/json")
+	w.WriteHeader(status)
+	json.NewEncoder(w).Encode(v) //nolint:errcheck
+}
+
+func (a *Agent) status(w http.ResponseWriter, r *http.Request) {
+	var mem runtime.MemStats
+	runtime.ReadMemStats(&mem)
+	a.mu.Lock()
+	st := nodeapi.Status{Version: buildinfo.Version, XrayVersion: engine.Version(), Running: a.engine.Running(),
+		StateHash: a.stateHash, StartedAt: a.started, LastApplyAt: a.lastApply, LastError: a.lastError,
+		CPUs: runtime.NumCPU(), Goroutines: runtime.NumGoroutine(), MemoryBytes: mem.Sys}
+	a.mu.Unlock()
+	writeJSON(w, http.StatusOK, st)
+}
+
+func (a *Agent) apply(w http.ResponseWriter, r *http.Request) {
+	var req nodeapi.ApplyRequest
+	if err := json.NewDecoder(io.LimitReader(r.Body, 256<<20)).Decode(&req); err != nil {
+		writeJSON(w, http.StatusBadRequest, nodeapi.Error{Error: "invalid body: " + err.Error()})
+		return
+	}
+	a.mu.Lock()
+	defer a.mu.Unlock()
+	res, err := a.engine.Apply(r.Context(), req.State)
+	a.lastApply = time.Now()
+	if err != nil {
+		a.lastError = err.Error()
+		a.log.Error("apply", "error", err)
+		writeJSON(w, http.StatusUnprocessableEntity, nodeapi.Error{Error: err.Error()})
+		return
+	}
+	a.lastError, a.stateHash = "", req.Hash
+	if err := writeJSONFile(filepath.Join(a.cfg.DataDir, stateFile), savedState{Hash: req.Hash, State: req.State}); err != nil {
+		a.log.Error("save state", "error", err)
+	}
+	if res.Restarted {
+		a.log.Info("xray started", "hash", req.Hash)
+	}
+	writeJSON(w, http.StatusOK, nodeapi.ApplyResponse{Result: res, Hash: req.Hash})
+}
+
+// collect moves the engine's new traffic into pending and saves it, so it
+// survives a restart of the node.
+func (a *Agent) collect() {
+	fresh := a.engine.TakeTraffic()
+	if len(fresh) == 0 {
+		return
+	}
+	merge(a.pending, fresh)
+	a.save()
+}
+
+func merge(dst, src map[int64]engine.Traffic) {
+	for id, t := range src {
+		u := dst[id]
+		u.Up += t.Up
+		u.Down += t.Down
+		dst[id] = u
+	}
+}
+
+func (a *Agent) save() {
+	if err := writeJSONFile(filepath.Join(a.cfg.DataDir, trafficFile), savedTraffic{Batch: a.batch, Sent: a.sent, Pending: a.pending}); err != nil {
+		a.log.Error("save traffic", "error", err)
+	}
+}
+
+func (a *Agent) traffic(w http.ResponseWriter, r *http.Request) {
+	var req nodeapi.TrafficRequest
+	if err := json.NewDecoder(io.LimitReader(r.Body, 1<<20)).Decode(&req); err != nil {
+		writeJSON(w, http.StatusBadRequest, nodeapi.Error{Error: "invalid body: " + err.Error()})
+		return
+	}
+	a.mu.Lock()
+	defer a.mu.Unlock()
+	// The panel saves a report and its number together, so an ack of the
+	// last number means that report is counted. Any other ack means it was
+	// not, and it goes again inside the new report.
+	if req.Ack == a.batch {
+		a.sent = map[int64]engine.Traffic{}
+	}
+	a.collect()
+	merge(a.sent, a.pending)
+	a.pending = map[int64]engine.Traffic{}
+	a.batch++
+	a.save()
+	users := make(map[int64]engine.Traffic, len(a.sent))
+	for id, t := range a.sent {
+		users[id] = t
+	}
+	writeJSON(w, http.StatusOK, nodeapi.TrafficResponse{Batch: a.batch, Users: users, Online: a.engine.Online()})
+}
+
+// Run serves the API over TLS until ctx ends, saving traffic periodically.
+func (a *Agent) Run(ctx context.Context) error {
+	cert, err := tls.LoadX509KeyPair(filepath.Join(a.cfg.DataDir, certFile), filepath.Join(a.cfg.DataDir, keyFile))
+	if err != nil {
+		return err
+	}
+	ln, err := net.Listen("tcp", a.cfg.Listen)
+	if err != nil {
+		return err
+	}
+	return a.Serve(ctx, tls.NewListener(ln, &tls.Config{Certificates: []tls.Certificate{cert}, MinVersion: tls.VersionTLS13}))
+}
+
+// Serve serves the API on a listener until ctx ends.
+func (a *Agent) Serve(ctx context.Context, ln net.Listener) error {
+	srv := &http.Server{Handler: a.Handler(), ReadHeaderTimeout: 10 * time.Second, ReadTimeout: 2 * time.Minute, WriteTimeout: 2 * time.Minute}
+	go func() {
+		t := time.NewTicker(10 * time.Second)
+		defer t.Stop()
+		for {
+			select {
+			case <-ctx.Done():
+				return
+			case <-t.C:
+				a.mu.Lock()
+				a.collect()
+				a.mu.Unlock()
+			}
+		}
+	}()
+	go func() {
+		<-ctx.Done()
+		shut, cancel := context.WithTimeout(context.Background(), 5*time.Second)
+		defer cancel()
+		srv.Shutdown(shut) //nolint:errcheck
+	}()
+	a.log.Info("node listening", "addr", ln.Addr().String(), "xray", engine.Version())
+	err := srv.Serve(ln)
+	a.mu.Lock()
+	a.collect()
+	a.mu.Unlock()
+	a.engine.Close() //nolint:errcheck
+	if errors.Is(err, http.ErrServerClosed) {
+		return nil
+	}
+	return err
+}

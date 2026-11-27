@@ -42,6 +42,12 @@ type Panel struct {
 	// TimeZone decides when daily and monthly resets happen, such as
 	// "Asia/Tehran". Empty uses the server's zone.
 	TimeZone string `json:"timeZone,omitempty"`
+	// SubPath is where subscription links live, outside the secret path:
+	// "/sub" (the default) gives /sub/TOKEN; "/" gives /TOKEN, like
+	// Remnawave, so old links keep working after a migration.
+	SubPath string `json:"subPath,omitempty"`
+	// SubTitle is the profile name client apps show for subscriptions.
+	SubTitle string `json:"subTitle,omitempty"`
 	// WeekStart is the first day of a week for weekly resets: "saturday",
 	// "sunday" or "monday". Empty means Saturday in Asia/Tehran, else Monday.
 	WeekStart string `json:"weekStart,omitempty"`
@@ -167,6 +173,12 @@ func (c *Panel) Validate() error {
 		if _, err := time.LoadLocation(c.TimeZone); err != nil {
 			return fmt.Errorf("timeZone: %w", err)
 		}
+	}
+	if c.SubPath != "" && c.SubPath != "/" && (!strings.HasPrefix(c.SubPath, "/") || strings.HasSuffix(c.SubPath, "/") || strings.ContainsAny(c.SubPath, "?# ")) {
+		return errors.New(`subPath must be "/" or start with "/" and not end with "/"`)
+	}
+	if c.SubPath != "" && c.BasePath != "" && strings.TrimSuffix(c.SubPath, "/") == c.BasePath {
+		return errors.New("subPath and basePath must differ")
 	}
 	switch strings.ToLower(c.WeekStart) {
 	case "", "saturday", "sunday", "monday":
