@@ -1,18 +1,20 @@
 import { createTheme, type CSSVariablesResolver, type MantineColorsTuple } from '@mantine/core';
 
-const iris: MantineColorsTuple = ['#f1efff', '#e1dcff', '#c0b5ff', '#9d8bff', '#8068ff', '#6d51ff', '#6345fe', '#5236e3', '#4830cc', '#3b27b3'];
-const ink: MantineColorsTuple = ['#e6e8f2', '#b9bdd2', '#8b91ad', '#5f6584', '#3b4163', '#262b48', '#181c33', '#0f1224', '#0b0d1a', '#070811'];
+const brand: MantineColorsTuple = ['#f8fee6', '#effcc7', '#e0f994', '#cff45c', '#c1ef33', '#b7ec1c', '#b1ea0b', '#99cf00', '#86b800', '#709e00'];
+const ink: MantineColorsTuple = ['#e9ebe7', '#bcc0b8', '#8f948b', '#656a62', '#3e433d', '#272b27', '#171a18', '#0f1211', '#0b0d0c', '#060707'];
 
 export const theme = createTheme({
-  primaryColor: 'iris',
-  primaryShade: { light: 6, dark: 5 },
-  colors: { iris, dark: ink },
+  primaryColor: 'brand',
+  primaryShade: { light: 8, dark: 4 },
+  autoContrast: true,
+  luminanceThreshold: 0.45,
+  colors: { brand, dark: ink },
   fontFamily: "'Vazirmatn Variable', Vazirmatn, system-ui, -apple-system, 'Segoe UI', sans-serif",
   fontFamilyMonospace: "ui-monospace, 'JetBrains Mono', 'Cascadia Code', Menlo, Consolas, monospace",
   headings: { fontFamily: "'Vazirmatn Variable', Vazirmatn, system-ui, sans-serif", fontWeight: '800' },
   defaultRadius: 'md',
   radius: { xs: '6px', sm: '8px', md: '10px', lg: '16px', xl: '22px' },
-  defaultGradient: { from: 'iris.5', to: 'cyan.5', deg: 135 },
+  defaultGradient: { from: 'brand.4', to: 'teal.4', deg: 135 },
   cursorType: 'pointer',
   focusRing: 'auto',
   shadows: {
@@ -53,27 +55,31 @@ export const theme = createTheme({
 export const resolver: CSSVariablesResolver = () => ({
   variables: {},
   light: {
-    '--mantine-color-body': '#f4f5fa',
-    '--asp-surface': 'rgba(255, 255, 255, 0.82)',
+    '--mantine-color-body': '#f5f6f1',
+    '--asp-surface': 'rgba(255, 255, 255, 0.86)',
     '--asp-surface-strong': '#ffffff',
-    '--asp-border': 'rgba(20, 24, 60, 0.08)',
-    '--asp-glow-a': 'rgba(109, 81, 255, 0.16)',
-    '--asp-glow-b': 'rgba(34, 211, 238, 0.14)',
-    '--asp-nav-active': 'rgba(109, 81, 255, 0.10)',
-    '--asp-muted-bg': 'rgba(20, 24, 60, 0.035)',
-    '--asp-track': 'rgba(20, 24, 60, 0.08)',
-    '--asp-grid': 'rgba(20, 24, 60, 0.07)',
+    '--asp-border': 'rgba(24, 30, 10, 0.09)',
+    '--asp-glow-a': 'rgba(160, 205, 20, 0.20)',
+    '--asp-glow-b': 'rgba(45, 212, 191, 0.14)',
+    '--asp-nav-active': 'rgba(150, 200, 0, 0.14)',
+    '--asp-muted-bg': 'rgba(24, 30, 10, 0.035)',
+    '--asp-track': 'rgba(24, 30, 10, 0.08)',
+    '--asp-grid': 'rgba(24, 30, 10, 0.07)',
+    '--asp-accent-text': '#5c7d00',
+    '--asp-on-accent': '#0b0e05',
   },
   dark: {
-    '--mantine-color-body': '#0a0c18',
-    '--asp-surface': 'rgba(20, 23, 44, 0.66)',
-    '--asp-surface-strong': '#13162b',
-    '--asp-border': 'rgba(255, 255, 255, 0.07)',
-    '--asp-glow-a': 'rgba(109, 81, 255, 0.22)',
-    '--asp-glow-b': 'rgba(34, 211, 238, 0.12)',
-    '--asp-nav-active': 'rgba(128, 104, 255, 0.16)',
+    '--mantine-color-body': '#070908',
+    '--asp-surface': 'rgba(17, 20, 18, 0.72)',
+    '--asp-surface-strong': '#111412',
+    '--asp-border': 'rgba(255, 255, 255, 0.08)',
+    '--asp-glow-a': 'rgba(120, 150, 10, 0.30)',
+    '--asp-glow-b': 'rgba(20, 184, 166, 0.12)',
+    '--asp-nav-active': 'rgba(193, 239, 51, 0.10)',
     '--asp-muted-bg': 'rgba(255, 255, 255, 0.03)',
     '--asp-track': 'rgba(255, 255, 255, 0.08)',
     '--asp-grid': 'rgba(255, 255, 255, 0.06)',
+    '--asp-accent-text': '#c1ef33',
+    '--asp-on-accent': '#0b0e05',
   },
 });

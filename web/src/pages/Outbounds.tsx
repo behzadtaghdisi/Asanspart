@@ -71,7 +71,7 @@ export default function Outbounds() {
           {items.map((a, k) => (
             <ResultCard key={k} a={a} />
           ))}
-          <Alert variant="light" color="iris" icon={<IconInfoCircle size={18} />}>
+          <Alert variant="light" color="brand" icon={<IconInfoCircle size={18} />}>
             {t('ذخیره‌ی اوت‌باند و استفاده‌اش در مسیریابی نودها در مرحله‌ی بعد اضافه می‌شود.', 'Saving outbounds and using them in node routing comes in the next stage.')}
           </Alert>
         </Stack>

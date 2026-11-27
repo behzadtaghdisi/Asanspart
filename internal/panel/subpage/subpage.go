@@ -1,0 +1,251 @@
+// Package subpage renders the page people see when they open their
+// subscription link in a browser: usage, expiry, the link as a QR code, every
+// config, and buttons that add the subscription to common apps.
+package subpage
+
+import (
+	"bytes"
+	"crypto/rand"
+	"embed"
+	"encoding/base64"
+	"fmt"
+	"html/template"
+	"net/http"
+	"net/url"
+	"strings"
+	"time"
+
+	"rsc.io/qr"
+
+	"github.com/behzadtaghdisi/asanspart/internal/jalali"
+)
+
+//go:embed page.html vazirmatn-arabic.woff2 vazirmatn-latin.woff2
+var files embed.FS
+
+var tmpl = template.Must(template.New("page.html").ParseFS(files, "page.html"))
+
+// FontPath is where the page's font is served, next to the subscriptions.
+const FontPath = "/_asp/font/"
+
+// Font serves the embedded fonts.
+func Font(w http.ResponseWriter, r *http.Request) {
+	name := strings.TrimPrefix(r.URL.Path, FontPath)
+	if name != "vazirmatn-arabic.woff2" && name != "vazirmatn-latin.woff2" {
+		w.WriteHeader(http.StatusNotFound)
+		return
+	}
+	b, _ := files.ReadFile(name)
+	h := w.Header()
+	h.Set("Content-Type", "font/woff2")
+	h.Set("Cache-Control", "public, max-age=31536000, immutable")
+	w.Write(b) //nolint:errcheck
+}
+
+// Data is what the page shows.
+type Data struct {
+	Lang       string // "fa" or "en"
+	Title      string
+	Username   string
+	Status     string // active, on_hold, limited, expired, disabled
+	Blocked    string
+	UsedBytes  int64
+	LimitBytes int64
+	ExpireAt   *time.Time
+	HoldDays   int
+	Announce   string
+	Note       string
+	SubURL     string
+	Links      []string
+	SupportURL string
+	WebPageURL string
+}
+
+type link struct {
+	Name  string
+	Proto string
+	URL   string
+}
+
+type app struct {
+	Name     string
+	Import   template.URL
+	Download string
+}
+
+type platform struct {
+	Name string
+	Apps []app
+}
+
+type view struct {
+	Data
+	Dir         string
+	T           map[string]string
+	StatusLabel string
+	StatusColor string
+	Used        string
+	Limit       string
+	Percent     int
+	PercentText string
+	Expire      string
+	Left        string
+	QR          template.URL
+	Items       []link
+	Platforms   []platform
+	NoteLines   []string
+	Nonce       string
+}
+
+var texts = map[string]map[string]string{
+	"fa": {
+		"usage": "مصرف", "of": "از", "unlimited": "نامحدود", "expiry": "انقضا", "never": "بدون انقضا",
+		"copy": "کپی لینک", "copied": "کپی شد", "configs": "کانفیگ‌ها", "apps": "افزودن به برنامه",
+		"add": "افزودن", "download": "دانلود", "scan": "با برنامه اسکن کنید", "support": "پشتیبانی", "site": "وب‌سایت",
+		"hold": "مدت از اولین اتصال شروع می‌شود", "days": "روز", "left": "مانده", "ended": "تمام شده",
+		"active": "فعال", "on_hold": "در انتظار اولین اتصال", "limited": "حجم تمام شده", "expired": "منقضی شده", "disabled": "غیرفعال",
+		"link": "لینک اشتراک", "copyConfig": "کپی",
+	},
+	"en": {
+		"usage": "Usage", "of": "of", "unlimited": "unlimited", "expiry": "Expires", "never": "No expiry",
+		"copy": "Copy link", "copied": "Copied", "configs": "Configs", "apps": "Add to an app",
+		"add": "Add", "download": "Download", "scan": "Scan with your app", "support": "Support", "site": "Website",
+		"hold": "The time starts at your first connection", "days": "days", "left": "left", "ended": "ended",
+		"active": "Active", "on_hold": "Waiting for first use", "limited": "Traffic used up", "expired": "Expired", "disabled": "Disabled",
+		"link": "Subscription link", "copyConfig": "Copy",
+	},
+}
+
+var faDigits = strings.NewReplacer("0", "۰", "1", "۱", "2", "۲", "3", "۳", "4", "۴", "5", "۵", "6", "۶", "7", "۷", "8", "۸", "9", "۹", ".", "٫")
+
+func (v *view) num(s string) string {
+	if v.Lang == "fa" {
+		return faDigits.Replace(s)
+	}
+	return s
+}
+
+func (v *view) bytes(n int64) string {
+	units := []string{"B", "KB", "MB", "GB", "TB"}
+	if v.Lang == "fa" {
+		units = []string{"بایت", "کیلوبایت", "مگابایت", "گیگابایت", "ترابایت"}
+	}
+	f := float64(n)
+	i := 0
+	for f >= 1024 && i < len(units)-1 {
+		f /= 1024
+		i++
+	}
+	s := fmt.Sprintf("%.0f", f)
+	if i >= 3 {
+		s = strings.TrimSuffix(strings.TrimSuffix(fmt.Sprintf("%.2f", f), "0"), ".0")
+	}
+	return v.num(s) + " " + units[i]
+}
+
+var faMonths = []string{"فروردین", "اردیبهشت", "خرداد", "تیر", "مرداد", "شهریور", "مهر", "آبان", "آذر", "دی", "بهمن", "اسفند"}
+
+// Render writes the page.
+func Render(w http.ResponseWriter, d Data) error {
+	if d.Lang != "en" {
+		d.Lang = "fa"
+	}
+	v := &view{Data: d, Dir: "rtl", T: texts[d.Lang]}
+	if d.Lang == "en" {
+		v.Dir = "ltr"
+	}
+	v.StatusLabel = v.T[d.Status]
+	v.StatusColor = map[string]string{"active": "ok", "on_hold": "info", "limited": "warn", "expired": "bad", "disabled": "muted"}[d.Status]
+	v.Used = v.bytes(d.UsedBytes)
+	v.Limit = v.T["unlimited"]
+	if d.LimitBytes > 0 {
+		v.Limit = v.bytes(d.LimitBytes)
+		v.Percent = int(float64(d.UsedBytes) / float64(d.LimitBytes) * 100)
+		if v.Percent > 100 {
+			v.Percent = 100
+		}
+	}
+	v.PercentText = v.num(fmt.Sprint(v.Percent)) + "%"
+	if d.Lang == "fa" {
+		v.PercentText = v.num(fmt.Sprint(v.Percent)) + "٪"
+	}
+	switch {
+	case d.Status == "on_hold":
+		v.Expire = v.T["hold"]
+		v.Left = v.num(fmt.Sprint(d.HoldDays)) + " " + v.T["days"]
+	case d.ExpireAt == nil:
+		v.Expire = v.T["never"]
+	default:
+		if d.Lang == "fa" {
+			j := jalali.FromTime(d.ExpireAt.In(time.Local))
+			v.Expire = v.num(fmt.Sprint(j.Day)) + " " + faMonths[j.Month-1] + " " + v.num(fmt.Sprint(j.Year))
+		} else {
+			v.Expire = d.ExpireAt.Format("2 Jan 2006")
+		}
+		if left := time.Until(*d.ExpireAt); left > 0 {
+			v.Left = v.num(fmt.Sprint(int(left.Hours()/24))) + " " + v.T["days"] + " " + v.T["left"]
+		} else {
+			v.Left = v.T["ended"]
+		}
+	}
+	if code, err := qr.Encode(d.SubURL, qr.M); err == nil {
+		code.Scale = 8
+		v.QR = template.URL("data:image/png;base64," + base64.StdEncoding.EncodeToString(code.PNG()))
+	}
+	for _, l := range d.Links {
+		name := l
+		if i := strings.LastIndex(l, "#"); i >= 0 {
+			if n, err := url.QueryUnescape(l[i+1:]); err == nil {
+				name = n
+			}
+		}
+		proto, _, _ := strings.Cut(l, "://")
+		v.Items = append(v.Items, link{Name: name, Proto: proto, URL: l})
+	}
+	enc := url.QueryEscape(d.SubURL)
+	b64 := base64.StdEncoding.EncodeToString([]byte(d.SubURL))
+	name := url.QueryEscape(d.Title)
+	v.Platforms = []platform{
+		{Name: "Android", Apps: []app{
+			{Name: "Happ", Import: template.URL("happ://add/" + d.SubURL), Download: "https://www.happ.su/main"},
+			{Name: "Hiddify", Import: template.URL("hiddify://import/" + d.SubURL + "#" + name), Download: "https://github.com/hiddify/hiddify-app/releases/latest"},
+			{Name: "v2rayNG", Import: template.URL("v2rayng://install-sub?url=" + enc + "&name=" + name), Download: "https://github.com/2dust/v2rayNG/releases/latest"},
+		}},
+		{Name: "iOS", Apps: []app{
+			{Name: "Happ", Import: template.URL("happ://add/" + d.SubURL), Download: "https://www.happ.su/main"},
+			{Name: "Streisand", Import: template.URL("streisand://import/" + d.SubURL + "#" + name)},
+			{Name: "Shadowrocket", Import: template.URL("sub://" + b64)},
+		}},
+		{Name: "Windows / macOS", Apps: []app{
+			{Name: "Hiddify", Import: template.URL("hiddify://import/" + d.SubURL + "#" + name), Download: "https://github.com/hiddify/hiddify-app/releases/latest"},
+			{Name: "v2rayN", Download: "https://github.com/2dust/v2rayN/releases/latest"},
+		}},
+	}
+	for _, line := range strings.Split(strings.TrimSpace(d.Note), "\n") {
+		if line = strings.TrimSpace(line); line != "" {
+			v.NoteLines = append(v.NoteLines, line)
+		}
+	}
+	nonce := make([]byte, 16)
+	rand.Read(nonce) //nolint:errcheck
+	v.Nonce = base64.StdEncoding.EncodeToString(nonce)
+
+	var buf bytes.Buffer
+	if err := tmpl.Execute(&buf, v); err != nil {
+		return err
+	}
+	h := w.Header()
+	h.Set("Content-Type", "text/html; charset=utf-8")
+	h.Set("Cache-Control", "no-store")
+	h.Set("Referrer-Policy", "no-referrer")
+	h.Set("X-Content-Type-Options", "nosniff")
+	h.Set("Content-Security-Policy", "default-src 'none'; img-src data:; font-src 'self'; style-src 'unsafe-inline'; script-src 'nonce-"+v.Nonce+"'; base-uri 'none'; form-action 'none'; frame-ancestors 'none'")
+	_, err := w.Write(buf.Bytes())
+	return err
+}
+
+// WantsPage reports whether the request comes from a browser rather than a
+// client app, which never ask for HTML.
+func WantsPage(r *http.Request) bool {
+	return strings.Contains(r.Header.Get("Accept"), "text/html")
+}

@@ -6,6 +6,7 @@ import { IconAlertTriangle, IconArrowDown, IconArrowUp, IconDots, IconEdit, Icon
 import { useQuery } from '@tanstack/react-query';
 import { useState } from 'react';
 import { CopyField, Empty, PageHeader } from '../components/ui';
+import { MiniStats } from '../components/ServerStats';
 import { del, get, post, put } from '../lib/api';
 import { useCan } from '../lib/auth';
 import { fieldError } from '../lib/errors';
@@ -136,11 +137,18 @@ export default function Nodes() {
                   <Metric icon={<IconArrowUp size={14} />} label={t('آپلود', 'Up')} value={i.bytes(n.trafficUpBytes, 1, true)} />
                 </SimpleGrid>
 
+                {n.system && n.connected && <MiniStats info={n.system} />}
+
                 {n.lastError && (
                   <Alert mt="md" color="red" variant="light" icon={<IconAlertTriangle size={16} />} p="xs" radius="md">
                     <Text size="xs" style={{ wordBreak: 'break-word' }}>
                       {n.lastError}
                     </Text>
+                    {/geoip|geosite|\.dat/.test(n.lastError) && (
+                      <Text size="xs" fw={700} mt={6}>
+                        {t('فایل geo لازم است: پروفایل و اینباند ← فایل‌های نود', 'A geo file is needed: Profiles → Node files')}
+                      </Text>
+                    )}
                   </Alert>
                 )}
 

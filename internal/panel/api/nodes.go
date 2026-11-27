@@ -1,10 +1,14 @@
 package api
 
 import (
+	"github.com/behzadtaghdisi/asanspart/internal/panel/subpage"
+
 	"encoding/base64"
 	"fmt"
 	"net/http"
+	"net/url"
 	"regexp"
+	"strconv"
 	"strings"
 
 	"github.com/behzadtaghdisi/asanspart/internal/core"
@@ -163,21 +167,40 @@ func (s *Server) deleteHost(r *http.Request, a *core.Actor) (any, error) {
 
 var subTokenRe = regexp.MustCompile(`^[A-Za-z0-9_-]{6,64}$`)
 
-// subToken returns the token when path is a subscription link.
+// subToken returns the token when path is a subscription link, under the
+// subscription path or one of its aliases.
 func (s *Server) subToken(path string) (string, bool) {
+	for _, prefix := range append([]string{s.subPrefix}, s.opt.SubPathAliases...) {
+		if prefix == "/" {
+			prefix = ""
+		}
+		rest, ok := strings.CutPrefix(path, prefix+"/")
+		if ok && subTokenRe.MatchString(rest) {
+			return rest, true
+		}
+	}
+	return "", false
+}
+
+// subURL is the link a user's apps use, as shown on the subscription page.
+func (s *Server) subURL(r *http.Request, token string) string {
 	prefix := s.subPrefix
 	if prefix == "/" {
 		prefix = ""
 	}
-	rest, ok := strings.CutPrefix(path, prefix+"/")
-	if !ok || !subTokenRe.MatchString(rest) {
-		return "", false
+	if s.opt.SubBaseURL != "" {
+		return strings.TrimSuffix(s.opt.SubBaseURL, "/") + prefix + "/" + token
 	}
-	return rest, true
+	scheme := "http"
+	if r.TLS != nil || (s.opt.TrustProxy && r.Header.Get("X-Forwarded-Proto") == "https") {
+		scheme = "https"
+	}
+	return scheme + "://" + r.Host + prefix + "/" + token
 }
 
 // subscription serves a user's subscription: base64 of the share links, with
-// the headers client apps read for traffic, expiry and refresh interval.
+// the headers client apps read for traffic, expiry, refresh interval and the
+// announcement. A browser gets a page instead.
 func (s *Server) subscription(w http.ResponseWriter, r *http.Request, token string) {
 	if r.Method != http.MethodGet && r.Method != http.MethodHead {
 		w.WriteHeader(http.StatusMethodNotAllowed)
@@ -193,7 +216,42 @@ func (s *Server) subscription(w http.ResponseWriter, r *http.Request, token stri
 		w.WriteHeader(http.StatusInternalServerError)
 		return
 	}
+	set, err := s.svc.SubscriptionSettings(r.Context())
+	if err != nil {
+		s.log.Error("subscription settings", "error", err)
+	}
+	title := set.Title
+	if title == "" {
+		title = s.opt.SubTitle
+	}
+	links := sub.Links
+	if set.RemarkPrefix != "" && sub.Blocked == "" {
+		links = make([]string, len(sub.Links))
+		for i, l := range sub.Links {
+			if h := strings.LastIndex(l, "#"); h >= 0 {
+				l = l[:h+1] + strings.ReplaceAll(url.QueryEscape(set.RemarkPrefix), "+", "%20") + l[h+1:]
+			}
+			links[i] = l
+		}
+	}
 	u := sub.User
+
+	if set.Page && subpage.WantsPage(r) {
+		err := subpage.Render(w, subpage.Data{
+			Lang: set.PageLang, Title: title, Username: u.Username, Status: string(u.Status), Blocked: sub.Blocked,
+			UsedBytes: u.TrafficUsedBytes, LimitBytes: u.TrafficLimitBytes, ExpireAt: u.ExpireAt, HoldDays: u.HoldDays,
+			Announce: set.Announce, Note: set.PageNote, SubURL: s.subURL(r, token), Links: pageLinks(sub, links),
+			SupportURL: set.SupportURL, WebPageURL: set.WebPageURL,
+		})
+		if err != nil {
+			s.log.Error("subscription page", "error", err)
+		}
+		return
+	}
+
+	if set.Announce != "" && set.AnnounceAsConfig && sub.Blocked == "" {
+		links = append([]string{core.Placeholder("📣 " + set.Announce)}, links...)
+	}
 	var expire int64
 	if u.ExpireAt != nil {
 		expire = u.ExpireAt.Unix()
@@ -202,10 +260,27 @@ func (s *Server) subscription(w http.ResponseWriter, r *http.Request, token stri
 	h.Set("Content-Type", "text/plain; charset=utf-8")
 	h.Set("Cache-Control", "no-store")
 	h.Set("Subscription-Userinfo", fmt.Sprintf("upload=0; download=%d; total=%d; expire=%d", u.TrafficUsedBytes, u.TrafficLimitBytes, expire))
-	h.Set("Profile-Title", "base64:"+base64.StdEncoding.EncodeToString([]byte(s.opt.SubTitle)))
-	h.Set("Profile-Update-Interval", "12")
+	h.Set("Profile-Title", "base64:"+base64.StdEncoding.EncodeToString([]byte(title)))
+	h.Set("Profile-Update-Interval", strconv.Itoa(max(set.UpdateHours, 1)))
+	if set.Announce != "" {
+		h.Set("Announce", "base64:"+base64.StdEncoding.EncodeToString([]byte(set.Announce)))
+	}
+	if set.SupportURL != "" {
+		h.Set("Support-Url", set.SupportURL)
+	}
+	if set.WebPageURL != "" {
+		h.Set("Profile-Web-Page-Url", set.WebPageURL)
+	}
 	w.WriteHeader(http.StatusOK)
 	if r.Method == http.MethodGet {
-		w.Write([]byte(base64.StdEncoding.EncodeToString([]byte(strings.Join(sub.Links, "\n"))))) //nolint:errcheck
+		w.Write([]byte(base64.StdEncoding.EncodeToString([]byte(strings.Join(links, "\n"))))) //nolint:errcheck
 	}
+}
+
+// pageLinks leaves the placeholder out of the page; the page says why.
+func pageLinks(sub *core.Subscription, links []string) []string {
+	if sub.Blocked != "" {
+		return nil
+	}
+	return links
 }

@@ -79,7 +79,7 @@ export function UserDrawer({ userId, onClose }: { userId: number | null; onClose
     modals.openConfirmModal({
       title,
       children: <Text size="sm">{body}</Text>,
-      confirmProps: { color: danger ? 'red' : 'iris' },
+      confirmProps: { color: danger ? 'red' : 'brand' },
       onConfirm,
     });
 
@@ -182,7 +182,7 @@ export function UserDrawer({ userId, onClose }: { userId: number | null; onClose
                     size={116}
                     thickness={10}
                     roundCaps
-                    sections={u.trafficLimitBytes > 0 ? [{ value: ratio * 100, color: usageColor(ratio) === 'iris' ? 'iris.5' : `${usageColor(ratio)}.5` }] : [{ value: 100, color: 'iris.3' }]}
+                    sections={u.trafficLimitBytes > 0 ? [{ value: ratio * 100, color: usageColor(ratio) === 'brand' ? 'brand.5' : `${usageColor(ratio)}.5` }] : [{ value: 100, color: 'brand.3' }]}
                     rootColor="var(--asp-track)"
                     label={
                       <Text ta="center" fw={800} fz="md">

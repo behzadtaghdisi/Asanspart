@@ -62,6 +62,9 @@ type Panel struct {
 	// "/sub" (the default) gives /sub/TOKEN; "/" gives /TOKEN, like
 	// Remnawave, so old links keep working after a migration.
 	SubPath string `json:"subPath,omitempty"`
+	// SubPathAliases are more paths that also serve subscription links, so
+	// links from another panel keep working, such as "/api/sub" for Remnawave.
+	SubPathAliases []string `json:"subPathAliases,omitempty"`
 	// SubTitle is the profile name client apps show for subscriptions.
 	SubTitle string `json:"subTitle,omitempty"`
 	// WeekStart is the first day of a week for weekly resets: "saturday",
@@ -212,6 +215,14 @@ func (c *Panel) Validate() error {
 	}
 	if c.SubPath != "" && c.BasePath != "" && strings.TrimSuffix(c.SubPath, "/") == c.BasePath {
 		return errors.New("subPath and basePath must differ")
+	}
+	for _, p := range c.SubPathAliases {
+		if p != "/" && (!strings.HasPrefix(p, "/") || strings.HasSuffix(p, "/") || strings.ContainsAny(p, "?# ")) {
+			return fmt.Errorf("subPathAliases: %q must be \"/\" or start with \"/\" and not end with \"/\"", p)
+		}
+		if c.BasePath != "" && p == c.BasePath {
+			return errors.New("subPathAliases must not hold basePath")
+		}
 	}
 	switch strings.ToLower(c.WeekStart) {
 	case "", "saturday", "sunday", "monday":

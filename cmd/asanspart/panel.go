@@ -148,7 +148,7 @@ func panelRun(args []string) error {
 	}
 
 	server := api.New(svc, api.Options{BasePath: c.BasePath, TrustProxy: c.TrustProxy, SubPath: c.SubPath,
-		SubTitle: c.SubTitle, SubBaseURL: c.SubBaseURL, Logger: log})
+		SubTitle: c.SubTitle, SubBaseURL: c.SubBaseURL, SubPathAliases: c.SubPathAliases, Logger: log})
 	newServer := func(addr string, h http.Handler) *http.Server {
 		return &http.Server{
 			Addr:              addr,

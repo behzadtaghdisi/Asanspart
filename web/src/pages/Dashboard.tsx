@@ -1,9 +1,10 @@
-import { Anchor, Badge, Card, Grid, Group, SimpleGrid, Skeleton, Stack, Text, Tooltip } from '@mantine/core';
+import { Anchor, Badge, Box, Card, Grid, Group, SimpleGrid, Skeleton, Stack, Text, Tooltip } from '@mantine/core';
 import { IconActivity, IconAlertTriangle, IconChartBar, IconClockHour4, IconLayoutDashboard, IconServer2, IconUsers, IconWifi } from '@tabler/icons-react';
 import { useQuery } from '@tanstack/react-query';
 import { Link } from 'react-router';
 import { PageHeader, STATUS_COLOR, StatCard, StatusBadge, UsageBar, useStatusLabel } from '../components/ui';
 import { TrafficChart } from '../components/TrafficChart';
+import { ServerStats } from '../components/ServerStats';
 import { get } from '../lib/api';
 import { useMe } from '../lib/auth';
 import { useI18n } from '../lib/i18n';
@@ -162,6 +163,12 @@ export default function Dashboard() {
           </Card>
         </Grid.Col>
       </Grid>
+
+      {d?.server && (
+        <Box mt="md">
+          <ServerStats info={d.server} title={t('سرور پنل', 'Panel server')} />
+        </Box>
+      )}
 
       <SimpleGrid cols={{ base: 1, md: 2 }} spacing="md" mt="md">
         <UserList title={t('پرمصرف‌ترین‌ها', 'Top users by traffic')} users={top.data?.items} mode="traffic" />

@@ -17,6 +17,7 @@ import (
 	"io"
 	"net"
 	"net/http"
+	"net/url"
 	"strconv"
 	"time"
 
@@ -112,4 +113,35 @@ func (c *Client) Traffic(ctx context.Context, ack uint64) (*nodeapi.TrafficRespo
 }
 
 // Close releases idle connections.
+// PutAsset uploads a file to the node's asset folder.
+func (c *Client) PutAsset(ctx context.Context, name string, content []byte, sha256Hex string) error {
+	req, err := http.NewRequestWithContext(ctx, http.MethodPut, c.base+"/v1/assets/"+url.PathEscape(name), bytes.NewReader(content))
+	if err != nil {
+		return err
+	}
+	req.Header.Set("Authorization", "Bearer "+c.secret)
+	req.Header.Set("Content-Type", "application/octet-stream")
+	req.Header.Set("X-Content-Sha256", sha256Hex)
+	res, err := c.http.Do(req)
+	if err != nil {
+		return err
+	}
+	defer res.Body.Close()
+	if res.StatusCode != http.StatusOK {
+		var e nodeapi.Error
+		json.NewDecoder(io.LimitReader(res.Body, 64<<10)).Decode(&e) //nolint:errcheck
+		if e.Error == "" {
+			e.Error = res.Status
+		}
+		return fmt.Errorf("node: %s", e.Error)
+	}
+	return nil
+}
+
+// DeleteAsset removes a file from the node's asset folder.
+func (c *Client) DeleteAsset(ctx context.Context, name string) error {
+	var out map[string]string
+	return c.do(ctx, http.MethodDelete, "/v1/assets/"+url.PathEscape(name), nil, &out)
+}
+
 func (c *Client) Close() { c.http.CloseIdleConnections() }

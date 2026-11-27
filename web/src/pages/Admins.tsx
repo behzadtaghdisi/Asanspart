@@ -118,7 +118,7 @@ export default function Admins() {
                               className="usage-fill"
                               style={{
                                 width: `${a.pool.totalBytes ? Math.min(100, (a.pool.usedBytes / a.pool.totalBytes) * 100) : 100}%`,
-                                background: 'linear-gradient(90deg, var(--mantine-color-iris-5), var(--mantine-color-cyan-5))',
+                                background: 'linear-gradient(90deg, var(--mantine-color-brand-4), var(--mantine-color-teal-4))',
                               }}
                             />
                           </div>

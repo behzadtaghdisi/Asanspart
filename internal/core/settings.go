@@ -1,0 +1,127 @@
+package core
+
+import (
+	"context"
+	"encoding/json"
+	"errors"
+	"strings"
+	"sync"
+	"time"
+
+	"github.com/jackc/pgx/v5"
+)
+
+// SubSettings changes what client apps and browsers see for a subscription.
+type SubSettings struct {
+	// Title is the profile name apps show. Empty uses the panel's subTitle.
+	Title string `json:"title"`
+	// UpdateHours is how often apps refresh the subscription.
+	UpdateHours int `json:"updateHours"`
+	// Announce is a message apps such as Happ show above the configs.
+	Announce string `json:"announce"`
+	// AnnounceAsConfig also puts the message as the first config's name, for
+	// apps that do not show announcements.
+	AnnounceAsConfig bool `json:"announceAsConfig"`
+	// SupportURL is a link apps offer for support, such as a Telegram account.
+	SupportURL string `json:"supportUrl"`
+	// WebPageURL is a link apps offer to open, such as your website.
+	WebPageURL string `json:"webPageUrl"`
+	// Page turns on the page browsers see when they open the link.
+	Page bool `json:"page"`
+	// PageNote is shown on that page, for example how to connect.
+	PageNote string `json:"pageNote"`
+	// PageLang is "fa" or "en".
+	PageLang string `json:"pageLang"`
+	// RemarkPrefix is put before every config name, such as "🇩🇪 ".
+	RemarkPrefix string `json:"remarkPrefix"`
+}
+
+// DefaultSubSettings are used until the settings are saved.
+func DefaultSubSettings() SubSettings {
+	return SubSettings{UpdateHours: 12, Page: true, PageLang: "fa"}
+}
+
+const subSettingsKey = "subscription"
+
+type settingsCache struct {
+	mu  sync.Mutex
+	at  time.Time
+	sub *SubSettings
+}
+
+// SubscriptionSettings returns the saved settings, read at most every few
+// seconds because every subscription request needs them.
+func (s *Service) SubscriptionSettings(ctx context.Context) (SubSettings, error) {
+	s.settings.mu.Lock()
+	defer s.settings.mu.Unlock()
+	if s.settings.sub != nil && time.Since(s.settings.at) < 5*time.Second {
+		return *s.settings.sub, nil
+	}
+	v := DefaultSubSettings()
+	var raw []byte
+	err := s.DB.QueryRow(ctx, "SELECT value FROM settings WHERE key = $1", subSettingsKey).Scan(&raw)
+	if err != nil && !errors.Is(err, pgx.ErrNoRows) {
+		return v, err
+	}
+	if len(raw) > 0 {
+		if err := json.Unmarshal(raw, &v); err != nil {
+			return DefaultSubSettings(), err
+		}
+	}
+	s.settings.sub, s.settings.at = &v, time.Now()
+	return v, nil
+}
+
+// GetSubscriptionSettings is SubscriptionSettings for the settings page.
+func (s *Service) GetSubscriptionSettings(ctx context.Context, a *Actor) (SubSettings, error) {
+	if err := s.canManageInbounds(a); err != nil {
+		return SubSettings{}, err
+	}
+	return s.SubscriptionSettings(ctx)
+}
+
+// SaveSubscriptionSettings checks and stores the settings.
+func (s *Service) SaveSubscriptionSettings(ctx context.Context, a *Actor, in SubSettings) (SubSettings, error) {
+	if err := s.canManageInbounds(a); err != nil {
+		return in, err
+	}
+	in.Title = strings.TrimSpace(in.Title)
+	if len(in.Title) > 100 {
+		return in, errInvalid("title", "too_long", "use at most 100 characters")
+	}
+	if in.UpdateHours < 1 || in.UpdateHours > 168 {
+		return in, errInvalid("updateHours", "invalid", "use 1 to 168 hours")
+	}
+	if len(in.Announce) > 500 {
+		return in, errInvalid("announce", "too_long", "use at most 500 characters")
+	}
+	if len(in.PageNote) > 4000 {
+		return in, errInvalid("pageNote", "too_long", "use at most 4000 characters")
+	}
+	if len(in.RemarkPrefix) > 40 {
+		return in, errInvalid("remarkPrefix", "too_long", "use at most 40 characters")
+	}
+	for field, u := range map[string]string{"supportUrl": in.SupportURL, "webPageUrl": in.WebPageURL} {
+		if u != "" && !strings.HasPrefix(u, "https://") && !strings.HasPrefix(u, "http://") && !strings.HasPrefix(u, "tg://") {
+			return in, errInvalid(field, "invalid", "the link must start with https://, http:// or tg://")
+		}
+	}
+	if in.PageLang != "en" {
+		in.PageLang = "fa"
+	}
+	b, _ := json.Marshal(in)
+	err := s.inTx(ctx, func(tx pgx.Tx) error {
+		if _, err := tx.Exec(ctx, `INSERT INTO settings (key, value, updated_at) VALUES ($1, $2, now())
+			ON CONFLICT (key) DO UPDATE SET value = EXCLUDED.value, updated_at = now()`, subSettingsKey, b); err != nil {
+			return err
+		}
+		return audit(ctx, tx, a, "settings.subscription", "settings", subSettingsKey, "subscription", in)
+	})
+	if err != nil {
+		return in, err
+	}
+	s.settings.mu.Lock()
+	s.settings.sub = nil
+	s.settings.mu.Unlock()
+	return in, nil
+}

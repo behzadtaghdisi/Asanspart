@@ -4,7 +4,7 @@ import {
 } from '@mantine/core';
 import { useDisclosure } from '@mantine/hooks';
 import {
-  IconAffiliate, IconBolt, IconCategory, IconChevronDown, IconHistory, IconLanguage, IconLayoutDashboard, IconLogout,
+  IconAffiliate, IconBolt, IconLink, IconCategory, IconChevronDown, IconHistory, IconLanguage, IconLayoutDashboard, IconLogout,
   IconMoon, IconPackage, IconRoute, IconServer2, IconSettings, IconShieldLock, IconSun, IconUserShield, IconUsers, IconWorldWww,
 } from '@tabler/icons-react';
 import { useQueryClient } from '@tanstack/react-query';
@@ -100,6 +100,7 @@ export function Layout({ children }: { children: ReactNode }) {
         { to: '/admins', icon: <IconUserShield size={19} />, label: t('ادمین و نماینده', 'Admins & resellers'), show: can('admins.view') },
         { to: '/roles', icon: <IconShieldLock size={19} />, label: t('نقش‌ها', 'Roles'), show: can('admins.manage') },
         { to: '/audit', icon: <IconHistory size={19} />, label: t('لاگ فعالیت', 'Activity log'), show: can('audit.view') },
+        { to: '/settings/subscription', icon: <IconLink size={19} />, label: t('تنظیمات اشتراک', 'Subscription settings'), show: can('inbounds.manage', 'all') },
       ],
     },
   ];
@@ -134,7 +135,7 @@ export function Layout({ children }: { children: ReactNode }) {
               <Menu.Target>
                 <UnstyledButton px={6} py={4} style={{ borderRadius: 12 }}>
                   <Group gap={8} wrap="nowrap">
-                    <Avatar size={34} radius="xl" variant="gradient" gradient={{ from: 'iris.5', to: 'cyan.5', deg: 135 }}>
+                    <Avatar size={34} radius="xl" variant="gradient" gradient={{ from: 'brand.4', to: 'teal.4', deg: 135 }}>
                       {me.account.username.slice(0, 2).toUpperCase()}
                     </Avatar>
                     <Box visibleFrom="sm">
@@ -203,7 +204,7 @@ export function Layout({ children }: { children: ReactNode }) {
                 className="usage-fill"
                 style={{
                   width: `${Math.min(100, (pool.usedBytes / pool.totalBytes) * 100)}%`,
-                  background: 'linear-gradient(90deg, var(--mantine-color-iris-5), var(--mantine-color-cyan-5))',
+                  background: 'linear-gradient(90deg, var(--mantine-color-brand-4), var(--mantine-color-teal-4))',
                 }}
               />
             </div>

@@ -34,6 +34,7 @@ import (
 	"github.com/behzadtaghdisi/asanspart/internal/buildinfo"
 	"github.com/behzadtaghdisi/asanspart/internal/node/engine"
 	"github.com/behzadtaghdisi/asanspart/internal/node/nodeapi"
+	"github.com/behzadtaghdisi/asanspart/internal/sysinfo"
 )
 
 // Files in the data directory.
@@ -147,6 +148,9 @@ type Agent struct {
 	batch   uint64
 	sent    map[int64]engine.Traffic
 	pending map[int64]engine.Traffic
+
+	assetMu    sync.Mutex
+	assetCache map[string]assetHash
 }
 
 type savedTraffic struct {
@@ -171,7 +175,12 @@ func New(cfg Config) (*Agent, error) {
 		return nil, errors.New("the node is not initialized; run: asanspart node init")
 	}
 	a := &Agent{cfg: cfg, log: cfg.Logger, engine: engine.New(), secret: []byte(strings.TrimSpace(string(secret))),
-		started: time.Now(), sent: map[int64]engine.Traffic{}, pending: map[int64]engine.Traffic{}}
+		started: time.Now(), sent: map[int64]engine.Traffic{}, pending: map[int64]engine.Traffic{},
+		assetCache: map[string]assetHash{}}
+	// Xray looks up files such as geoip.dat by name in this folder.
+	if err := os.MkdirAll(a.assetDir(), 0o755); err == nil {
+		os.Setenv("XRAY_LOCATION_ASSET", a.assetDir()) //nolint:errcheck
+	}
 	for _, s := range cfg.PanelIPs {
 		p, err := netip.ParsePrefix(s)
 		if err != nil {
@@ -239,6 +248,8 @@ func (a *Agent) Handler() http.Handler {
 	mux.HandleFunc("GET /v1/status", a.status)
 	mux.HandleFunc("POST /v1/apply", a.apply)
 	mux.HandleFunc("POST /v1/traffic", a.traffic)
+	mux.HandleFunc("PUT /v1/assets/{name}", a.putAsset)
+	mux.HandleFunc("DELETE /v1/assets/{name}", a.deleteAsset)
 	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		if !a.allowedIP(r.RemoteAddr) {
 			writeJSON(w, http.StatusForbidden, nodeapi.Error{Error: "address not allowed"})
@@ -287,6 +298,9 @@ func (a *Agent) status(w http.ResponseWriter, r *http.Request) {
 		StateHash: a.stateHash, StartedAt: a.started, LastApplyAt: a.lastApply, LastError: a.lastError,
 		CPUs: runtime.NumCPU(), Goroutines: runtime.NumGoroutine(), MemoryBytes: mem.Sys}
 	a.mu.Unlock()
+	info := sysinfo.Default.Read()
+	st.System = &info
+	st.Assets = a.assetHashes()
 	writeJSON(w, http.StatusOK, st)
 }
 

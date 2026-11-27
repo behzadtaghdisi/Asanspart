@@ -2,8 +2,11 @@ html, body, #root { min-height: 100%; }
 body {
   background-color: var(--mantine-color-body);
   background-image:
-    radial-gradient(1100px 600px at 100% -10%, var(--asp-glow-a), transparent 60%),
-    radial-gradient(900px 520px at -10% 110%, var(--asp-glow-b), transparent 60%);
+    radial-gradient(900px 620px at 0% -10%, var(--asp-glow-a), transparent 62%),
+    radial-gradient(800px 520px at 100% 110%, var(--asp-glow-b), transparent 60%),
+    linear-gradient(var(--asp-grid) 1px, transparent 1px),
+    linear-gradient(90deg, var(--asp-grid) 1px, transparent 1px);
+  background-size: auto, auto, 64px 64px, 64px 64px;
   background-attachment: fixed;
   -webkit-font-smoothing: antialiased;
   font-feature-settings: "ss01";
@@ -32,12 +35,12 @@ body {
 
 .brand-mark {
   width: 36px; height: 36px; border-radius: 11px; display: grid; place-items: center;
-  background: linear-gradient(135deg, var(--mantine-color-iris-5), var(--mantine-color-cyan-5));
-  box-shadow: 0 8px 22px -6px rgba(109, 81, 255, 0.65);
-  color: #fff;
+  background: var(--mantine-color-brand-4);
+  box-shadow: 0 8px 24px -8px rgba(193, 239, 51, 0.55);
+  color: var(--asp-on-accent);
 }
 .gradient-text {
-  background: linear-gradient(135deg, var(--mantine-color-iris-4), var(--mantine-color-cyan-4));
+  background: linear-gradient(135deg, var(--mantine-color-brand-4), var(--mantine-color-teal-4));
   -webkit-background-clip: text; background-clip: text; color: transparent;
 }
 
@@ -51,9 +54,9 @@ body {
 .nav-link.active { background-color: var(--asp-nav-active); color: var(--mantine-color-text); }
 .nav-link.active::before {
   content: ""; position: absolute; inset-inline-start: -12px; top: 8px; bottom: 8px; width: 3px; border-radius: 3px;
-  background: linear-gradient(180deg, var(--mantine-color-iris-4), var(--mantine-color-cyan-4));
+  background: var(--mantine-color-brand-4);
 }
-.nav-link.active .nav-icon { color: var(--mantine-color-iris-4); }
+.nav-link.active .nav-icon { color: var(--asp-accent-text); }
 .nav-section {
   font-size: 11px; font-weight: 700; letter-spacing: .06em; text-transform: uppercase;
   color: var(--mantine-color-dimmed); opacity: .7; padding: 14px 12px 6px;
@@ -105,4 +108,23 @@ body {
 
 @media (prefers-reduced-motion: reduce) {
   * { animation: none !important; transition: none !important; }
+}
+
+/* Gradient and filled accent surfaces carry dark text, as on the lime brand. */
+.mantine-Button-root[data-variant="gradient"],
+.mantine-ThemeIcon-root[data-variant="gradient"],
+.mantine-Avatar-placeholder,
+.mantine-Badge-root[data-variant="gradient"] { color: var(--asp-on-accent) !important; }
+.mantine-Avatar-root[data-variant="gradient"] .mantine-Avatar-placeholder { color: var(--asp-on-accent) !important; }
+
+/* Chips like the reference: dark pills with a hairline border. */
+.chip {
+  display: inline-flex; align-items: center; gap: 6px; padding: 6px 14px; border-radius: 999px;
+  border: 1px solid var(--asp-border); background: var(--asp-muted-bg); font-size: 13px; font-weight: 600;
+}
+.chip[data-on="true"] { border-color: color-mix(in srgb, var(--mantine-color-brand-4) 55%, transparent); color: var(--asp-accent-text); }
+.accent-text { color: var(--asp-accent-text); }
+.hero-card {
+  background: linear-gradient(135deg, color-mix(in srgb, var(--mantine-color-brand-6) 14%, transparent), transparent 55%), var(--asp-surface) !important;
+  border-color: color-mix(in srgb, var(--mantine-color-brand-5) 35%, var(--asp-border)) !important;
 }

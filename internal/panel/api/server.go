@@ -5,6 +5,8 @@
 package api
 
 import (
+	"github.com/behzadtaghdisi/asanspart/internal/panel/subpage"
+
 	"context"
 	"crypto/rand"
 	"crypto/subtle"
@@ -48,7 +50,9 @@ type Options struct {
 	// SubBaseURL is the address subscription links are built from. Empty uses
 	// the address the panel is opened at.
 	SubBaseURL string
-	Logger     *slog.Logger
+	// SubPathAliases are more paths that serve subscriptions.
+	SubPathAliases []string
+	Logger         *slog.Logger
 }
 
 // Server serves the API.
@@ -92,6 +96,10 @@ func (s *Server) Handler() http.Handler {
 			}
 		}()
 		path := r.URL.Path
+		if strings.HasPrefix(path, subpage.FontPath) {
+			subpage.Font(w, r)
+			return
+		}
 		if path != s.base && !strings.HasPrefix(path, s.base+"/") {
 			if token, ok := s.subToken(path); ok {
 				s.subscription(w, r, token)
@@ -123,6 +131,10 @@ func (s *Server) Handler() http.Handler {
 // answers 404 to everything else, including the panel itself.
 func (s *Server) SubscriptionHandler() http.Handler {
 	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		if strings.HasPrefix(r.URL.Path, subpage.FontPath) {
+			subpage.Font(w, r)
+			return
+		}
 		if token, ok := s.subToken(r.URL.Path); ok {
 			s.subscription(w, r, token)
 			return
@@ -199,6 +211,7 @@ func (s *Server) routes() {
 	m.HandleFunc("POST /api/users/{id}/revoke", s.authed(s.revokeUser))
 
 	s.nodeRoutes()
+	s.assetRoutes()
 	m.HandleFunc("GET /api/audit", s.authed(s.listAudit))
 	m.HandleFunc("POST /api/tools/parse-outbound", s.authed(s.parseOutbound))
 	m.HandleFunc("GET /api/dashboard", s.authed(func(r *http.Request, a *core.Actor) (any, error) {

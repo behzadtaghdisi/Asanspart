@@ -35,6 +35,8 @@ type Service struct {
 	Issuer string
 	// Calendar decides when traffic-reset periods start.
 	Calendar policy.Calendar
+
+	settings settingsCache
 }
 
 // New returns a service with default settings.

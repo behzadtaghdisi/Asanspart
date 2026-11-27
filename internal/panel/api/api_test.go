@@ -413,3 +413,89 @@ func TestWebInterfaceAndDashboard(t *testing.T) {
 		t.Fatalf("me %v %v", body["subPath"], body["version"])
 	}
 }
+
+func TestSubscriptionSettingsAndPage(t *testing.T) {
+	pool := dbtest.New(t)
+	box, _ := auth.NewSecretBox(make([]byte, 32))
+	svc := core.New(pool, box)
+	ctx := context.Background()
+	if err := svc.EnsureBuiltinRoles(ctx); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := svc.CreateOwner(ctx, "owner", "owner-password-1"); err != nil {
+		t.Fatal(err)
+	}
+	srv := httptest.NewServer(New(svc, Options{BasePath: base, SubPathAliases: []string{"/api/sub"}}).Handler())
+	defer srv.Close()
+	ts := &testServer{t: t, srv: srv, svc: svc}
+	c := ts.client()
+	c.login("owner", "owner-password-1")
+
+	cfg := `{"inbounds": [{"tag": "v", "port": 443, "protocol": "vless", "settings": {"decryption": "none"}}], "outbounds": [{"protocol": "freedom"}]}`
+	status, body := c.do("POST", base+"/api/profiles", map[string]any{"name": "p", "config": json.RawMessage(cfg)}, true)
+	expect(t, status, body, http.StatusCreated, "")
+	key, _ := agent.Init(t.TempDir(), 62050)
+	status, body = c.do("POST", base+"/api/nodes", map[string]any{"name": "de", "address": "203.0.113.5", "key": key.Encode(), "profileId": body["id"]}, true)
+	expect(t, status, body, http.StatusCreated, "")
+	status, body = c.do("POST", base+"/api/users", map[string]any{"username": "pageuser", "trafficLimitBytes": 10 << 30, "days": 30}, true)
+	expect(t, status, body, http.StatusCreated, "")
+	token := body["subToken"].(string)
+
+	status, body = c.do("GET", base+"/api/settings/subscription", nil, false)
+	expect(t, status, body, http.StatusOK, "")
+	if body["updateHours"].(float64) != 12 || body["page"] != true {
+		t.Fatalf("defaults %v", body)
+	}
+	status, body = c.do("PUT", base+"/api/settings/subscription", map[string]any{"title": "VPN شما", "updateHours": 6,
+		"announce": "سرور جدید اضافه شد", "announceAsConfig": true, "supportUrl": "https://t.me/support", "page": true,
+		"pageLang": "fa", "remarkPrefix": "🇩🇪 ", "pageNote": "راهنما"}, true)
+	expect(t, status, body, http.StatusOK, "")
+	status, body = c.do("PUT", base+"/api/settings/subscription", map[string]any{"updateHours": 0}, true)
+	expect(t, status, body, http.StatusBadRequest, "invalid")
+
+	get := func(path, accept string) (*http.Response, string) {
+		req, _ := http.NewRequest("GET", srv.URL+path, nil)
+		if accept != "" {
+			req.Header.Set("Accept", accept)
+		}
+		res, err := http.DefaultClient.Do(req)
+		if err != nil {
+			t.Fatal(err)
+		}
+		defer res.Body.Close()
+		b, _ := io.ReadAll(res.Body)
+		return res, string(b)
+	}
+
+	// Apps get the links with the settings applied.
+	res, raw := get("/sub/"+token, "")
+	if res.Header.Get("Profile-Update-Interval") != "6" || res.Header.Get("Support-Url") != "https://t.me/support" ||
+		!strings.HasPrefix(res.Header.Get("Announce"), "base64:") {
+		t.Fatalf("headers %v", res.Header)
+	}
+	title, _ := base64.StdEncoding.DecodeString(strings.TrimPrefix(res.Header.Get("Profile-Title"), "base64:"))
+	if string(title) != "VPN شما" {
+		t.Fatalf("title %q", title)
+	}
+	decoded, _ := base64.StdEncoding.DecodeString(raw)
+	lines := strings.Split(string(decoded), "\n")
+	if len(lines) != 2 || !strings.Contains(lines[0], "127.0.0.1:1") || !strings.Contains(lines[1], "#%F0%9F%87%A9%F0%9F%87%AA%20de") {
+		t.Fatalf("links %q", lines)
+	}
+
+	// A browser gets the page.
+	res, page := get("/sub/"+token, "text/html,application/xhtml+xml")
+	if !strings.Contains(res.Header.Get("Content-Type"), "text/html") || !strings.Contains(page, "pageuser") ||
+		!strings.Contains(page, "سرور جدید اضافه شد") || !strings.Contains(page, "data:image/png;base64,") ||
+		!strings.Contains(page, "happ://add/") || !strings.Contains(res.Header.Get("Content-Security-Policy"), "nonce-") {
+		t.Fatalf("page: %s %.400s", res.Header.Get("Content-Type"), page)
+	}
+	if res, _ := get("/_asp/font/vazirmatn-arabic.woff2", ""); res.StatusCode != 200 || res.Header.Get("Content-Type") != "font/woff2" {
+		t.Fatalf("font %d", res.StatusCode)
+	}
+
+	// The alias path serves the same subscription, for links from another panel.
+	if res, _ := get("/api/sub/"+token, ""); res.StatusCode != 200 || res.Header.Get("Subscription-Userinfo") == "" {
+		t.Fatalf("alias %d", res.StatusCode)
+	}
+}

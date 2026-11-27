@@ -14,7 +14,7 @@ function actionColor(a: string) {
   if (a.endsWith('.delete') || a.includes('fail') || a.includes('revoke')) return 'red';
   if (a.endsWith('.create') || a.includes('enable')) return 'teal';
   if (a.startsWith('auth.') || a.startsWith('account.')) return 'blue';
-  return 'iris';
+  return 'brand';
 }
 
 export default function Audit() {

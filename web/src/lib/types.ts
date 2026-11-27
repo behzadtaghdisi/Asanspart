@@ -193,6 +193,7 @@ export interface Node {
   trafficDownBytes: number;
   onlineUsers: number;
   createdAt: string;
+  system?: SysInfo;
 }
 
 export interface Host {
@@ -256,7 +257,51 @@ export interface ApiToken {
   createdAt: string;
 }
 
+export interface SysInfo {
+  hostname: string;
+  os?: string;
+  kernel?: string;
+  arch: string;
+  cores: number;
+  cpuPercent: number;
+  memTotalBytes: number;
+  memUsedBytes: number;
+  swapTotalBytes: number;
+  swapUsedBytes: number;
+  diskTotalBytes: number;
+  diskUsedBytes: number;
+  load1: number;
+  load5: number;
+  load15: number;
+  uptimeSeconds: number;
+  netRxBytes: number;
+  netTxBytes: number;
+  netRxRate: number;
+  netTxRate: number;
+}
+
+export interface Asset {
+  name: string;
+  sha256: string;
+  sizeBytes: number;
+  updatedAt: string;
+}
+
+export interface SubSettings {
+  title: string;
+  updateHours: number;
+  announce: string;
+  announceAsConfig: boolean;
+  supportUrl: string;
+  webPageUrl: string;
+  page: boolean;
+  pageNote: string;
+  pageLang: 'fa' | 'en';
+  remarkPrefix: string;
+}
+
 export interface Dashboard {
+  server?: SysInfo;
   users: {
     total: number;
     active: number;

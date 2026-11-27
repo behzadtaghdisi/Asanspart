@@ -46,8 +46,8 @@ export function Login() {
 
   return (
     <div className="login-wrap">
-      <div className="login-orb" style={{ background: 'var(--mantine-color-iris-6)', top: '-180px', insetInlineEnd: '-140px' }} />
-      <div className="login-orb" style={{ background: 'var(--mantine-color-cyan-6)', bottom: '-220px', insetInlineStart: '-160px', opacity: 0.28 }} />
+      <div className="login-orb" style={{ background: 'var(--mantine-color-brand-7)', top: '-200px', insetInlineStart: '-160px', opacity: 0.35 }} />
+      <div className="login-orb" style={{ background: 'var(--mantine-color-teal-7)', bottom: '-220px', insetInlineEnd: '-160px', opacity: 0.22 }} />
       <Box w="100%" maw={420} style={{ position: 'relative', zIndex: 1 }}>
         <Group justify="space-between" mb="xl">
           <Brand />

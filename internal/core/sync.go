@@ -210,7 +210,8 @@ func (s *Service) RecordNodeStatus(ctx context.Context, nodeID int64, st *nodeap
 		return err
 	}
 	_, err := s.DB.Exec(ctx, `UPDATE nodes SET connected = true, last_seen_at = $2, last_error = $3, xray_version = $4,
-		node_version = $5, state_hash = $6 WHERE id = $1`, nodeID, s.now(), st.LastError, st.XrayVersion, st.Version, st.StateHash)
+		node_version = $5, state_hash = $6, system = $7 WHERE id = $1`, nodeID, s.now(), st.LastError, st.XrayVersion, st.Version,
+		st.StateHash, st.System)
 	return err
 }
 

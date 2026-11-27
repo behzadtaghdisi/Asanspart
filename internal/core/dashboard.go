@@ -6,6 +6,7 @@ import (
 	"time"
 
 	"github.com/behzadtaghdisi/asanspart/internal/policy"
+	"github.com/behzadtaghdisi/asanspart/internal/sysinfo"
 )
 
 // Dashboard is the summary on the panel's first page. It counts only the
@@ -25,13 +26,15 @@ type Dashboard struct {
 		// traffic left.
 		LowTraffic int `json:"lowTraffic"`
 	} `json:"users"`
-	TrafficUsedBytes     int64      `json:"trafficUsedBytes"`
-	LifetimeUsedBytes    int64      `json:"lifetimeUsedBytes"`
-	Daily                []DayUsage `json:"daily"`
-	Nodes                *NodeStats `json:"nodes,omitempty"`
-	OnlineWindowSeconds  int        `json:"onlineWindowSeconds"`
-	ExpiringSoonDays     int        `json:"expiringSoonDays"`
-	LowTrafficPercentage int        `json:"lowTrafficPercentage"`
+	TrafficUsedBytes  int64      `json:"trafficUsedBytes"`
+	LifetimeUsedBytes int64      `json:"lifetimeUsedBytes"`
+	Daily             []DayUsage `json:"daily"`
+	Nodes             *NodeStats `json:"nodes,omitempty"`
+	// Server is the panel's own server, for accounts that may see nodes.
+	Server               *sysinfo.Info `json:"server,omitempty"`
+	OnlineWindowSeconds  int           `json:"onlineWindowSeconds"`
+	ExpiringSoonDays     int           `json:"expiringSoonDays"`
+	LowTrafficPercentage int           `json:"lowTrafficPercentage"`
 }
 
 // DayUsage is one day of traffic, in the panel's time zone.
@@ -140,6 +143,8 @@ func (s *Service) Dashboard(ctx context.Context, a *Actor) (*Dashboard, error) {
 			return nil, err
 		}
 		d.Nodes = &ns
+		info := sysinfo.Default.Read()
+		d.Server = &info
 	}
 	return d, nil
 }

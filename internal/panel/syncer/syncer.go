@@ -102,6 +102,28 @@ func (s *Syncer) SyncNode(ctx context.Context, t core.NodeTarget) {
 		s.record(ctx, t, nil, err)
 		return
 	}
+	// Files such as geoip.dat go first, so the Xray that the next step may
+	// start finds them.
+	if want, err := s.svc.AssetHashes(ctx); err != nil {
+		s.log.Error("list assets", "error", err)
+	} else {
+		for name, sum := range want {
+			if st.Assets[name] == sum {
+				continue
+			}
+			content, sum, err := s.svc.AssetContent(ctx, name)
+			if err == nil {
+				err = c.PutAsset(ctx, name, content, sum)
+			}
+			if err != nil {
+				s.log.Warn("send file to node", "node", t.Name, "file", name, "error", err)
+				continue
+			}
+			s.log.Info("sent file to node", "node", t.Name, "file", name)
+			st.StateHash = "" // the node restarts Xray with the new file
+		}
+	}
+
 	state, hash, err := s.svc.DesiredState(ctx, t.ID)
 	switch {
 	case errors.Is(err, core.ErrNoProfile):

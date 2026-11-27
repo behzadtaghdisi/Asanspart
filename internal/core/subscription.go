@@ -23,8 +23,10 @@ type Subscription struct {
 	Links   []string
 }
 
-// placeholder is a link that cannot connect; client apps show its name, so it
-// tells the user why nothing works.
+// Placeholder is a link that cannot connect; client apps show its name, so it
+// can tell the user something, such as why nothing works.
+func Placeholder(name string) string { return placeholder(name) }
+
 func placeholder(name string) string {
 	return "vless://00000000-0000-0000-0000-000000000000@127.0.0.1:1?encryption=none&type=tcp#" +
 		strings.ReplaceAll(url.QueryEscape(name), "+", "%20")

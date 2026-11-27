@@ -441,6 +441,14 @@ func (e *Engine) Online() map[int64][]string {
 	return out
 }
 
+// Invalidate makes the next Apply restart Xray even when the config has not
+// changed, for example after a geo file was replaced.
+func (e *Engine) Invalidate() {
+	e.mu.Lock()
+	e.baseHash = ""
+	e.mu.Unlock()
+}
+
 // Close stops Xray.
 func (e *Engine) Close() error {
 	e.mu.Lock()

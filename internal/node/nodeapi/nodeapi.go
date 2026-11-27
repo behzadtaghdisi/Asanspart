@@ -3,6 +3,8 @@
 package nodeapi
 
 import (
+	"github.com/behzadtaghdisi/asanspart/internal/sysinfo"
+
 	"encoding/base64"
 	"encoding/json"
 	"errors"
@@ -67,6 +69,10 @@ type Status struct {
 	CPUs        int       `json:"cpus"`
 	Goroutines  int       `json:"goroutines"`
 	MemoryBytes uint64    `json:"memoryBytes"`
+	// System describes the server the node runs on.
+	System *sysinfo.Info `json:"system,omitempty"`
+	// Assets maps the files in the node's asset folder to their SHA-256.
+	Assets map[string]string `json:"assets,omitempty"`
 }
 
 // ApplyRequest is the body of POST /v1/apply.

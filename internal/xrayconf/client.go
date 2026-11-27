@@ -1,6 +1,7 @@
 package xrayconf
 
 import (
+	"crypto/rand"
 	"encoding/base64"
 	"encoding/json"
 	"errors"
@@ -172,4 +173,20 @@ func ClientSpec(in *Inbound, c Client, address string, port int) (*outbound.Spec
 		s.TLS = r
 	}
 	return s, nil
+}
+
+// NewRealityKeys returns a new REALITY key pair: the private key goes in the
+// inbound, the public key in client links.
+func NewRealityKeys() (privateKey, publicKey string, err error) {
+	priv := make([]byte, 32)
+	if _, err := rand.Read(priv); err != nil {
+		return "", "", err
+	}
+	// Clamp as X25519 private keys are, so the key matches what xray x25519 prints.
+	priv[0] &= 248
+	priv[31] &= 127
+	priv[31] |= 64
+	privateKey = base64.RawURLEncoding.EncodeToString(priv)
+	publicKey, err = RealityPublicKey(privateKey)
+	return privateKey, publicKey, err
 }

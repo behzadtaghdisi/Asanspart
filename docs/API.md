@@ -96,6 +96,12 @@ curl -s -H "Authorization: Bearer $TOKEN" "$BASE/users?status=active&sort=expire
 | `GET/POST /api/nodes` · `GET/PUT/DELETE /api/nodes/{id}` | `{name, address, key, profileId, inboundIds, country, trafficMultiplier, enabled, note, sortOrder}`. `key` همان کلیدی است که `asanspart node init` چاپ می‌کند (`asnode1.…`). در `PUT` اگر `key` خالی باشد، کلید قبلی می‌ماند. `inboundIds` خالی یعنی همه‌ی اینباندهای پروفایل. پاسخ وضعیت اتصال را دارد: `connected`، `lastSeenAt`، `lastError`، `xrayVersion`، `trafficUpBytes`، `trafficDownBytes`، `onlineUsers`. راز نود هیچ‌وقت برگردانده نمی‌شود. |
 | `GET/POST /api/hosts` · `PUT/DELETE /api/hosts/{id}` | `{inboundId, remark, address, port, sni, hostHeader, path, alpn, fingerprint, allowInsecure, enabled, sortOrder}`. هر Host یک خط در سابسکریپشن است، مثلاً با دامنه یا CDN. اگر اینباندی Host نداشته باشد، برای هر نود یک خط با آدرس نود و پورت اینباند ساخته می‌شود. |
 
+| `GET /api/assets` · `PUT /api/assets/{name}` · `DELETE /api/assets/{name}` | فایل‌هایی که به همه‌ی نودها فرستاده می‌شوند (مثل `geoip.dat`). `PUT` بدنه را خام می‌گیرد (حداکثر ۱۲۸ مگابایت). |
+| `POST /api/assets/fetch` | `{name, url}`: پنل فایل را خودش از آدرس دانلود می‌کند |
+| `POST /api/tools/reality-keys` | یک جفت کلید جدید REALITY: `{privateKey, publicKey}` |
+| `POST /api/tools/reality-public-key` | `{privateKey}` ← `{publicKey}` |
+| `GET/PUT /api/settings/subscription` | `{title, updateHours, announce, announceAsConfig, supportUrl, webPageUrl, page, pageNote, pageLang, remarkPrefix}` |
+
 پنل هر ۱۰ ثانیه با هر نود همگام می‌شود: کاربرهای مجاز را می‌فرستد، ترافیک را می‌گیرد و حجم، انقضا و ریست‌ها را اعمال می‌کند. کاربری که غیرفعال، منقضی یا تمام‌حجم شود، در همگام‌سازی بعدی از نود حذف می‌شود.
 
 ### کاربرها
@@ -116,7 +122,7 @@ curl -s -H "Authorization: Bearer $TOKEN" "$BASE/users?status=active&sort=expire
 |---|---|
 | `GET /api/audit` | لاگ فعالیت: `adminId`، `action`، `before`، `limit` |
 | `POST /api/tools/parse-outbound` | `{input}`: لینک، چند لینک، سابسکریپشن یا JSON ← جزئیات، هشدارها، هسته و کانفیگ هر اوت‌باند |
-| `GET /api/dashboard` | خلاصه برای داشبورد: تعداد کاربرها به تفکیک وضعیت، آنلاین‌ها (۹۰ ثانیه‌ی اخیر)، کاربرهای نزدیک انقضا و کم‌حجم، ترافیک ۱۴ روز اخیر به تفکیک روز (در منطقه‌ی زمانی پنل) و وضعیت نودها. فقط کاربرهایی که حساب می‌بیند شمرده می‌شوند. |
+| `GET /api/dashboard` | خلاصه برای داشبورد (با مشخصات سرور پنل در `server` برای حساب‌هایی که نودها را می‌بینند): تعداد کاربرها به تفکیک وضعیت، آنلاین‌ها (۹۰ ثانیه‌ی اخیر)، کاربرهای نزدیک انقضا و کم‌حجم، ترافیک ۱۴ روز اخیر به تفکیک روز (در منطقه‌ی زمانی پنل) و وضعیت نودها. فقط کاربرهایی که حساب می‌بیند شمرده می‌شوند. |
 | `GET /api/health` | وضعیت و نسخه |
 
 ## سابسکریپشن
@@ -127,4 +133,7 @@ curl -s -H "Authorization: Bearer $TOKEN" "$BASE/users?status=active&sort=expire
 - `Subscription-Userinfo: upload=…; download=…; total=…; expire=…`
 - `Profile-Title` (از `subTitle` در کانفیگ پنل) و `Profile-Update-Interval: 12`
 - اگر کاربر غیرفعال، منقضی یا تمام‌حجم باشد، یک لینک بی‌اثر با پیام دلیل برمی‌گردد. اپ کاربر دلیل را می‌بیند، مثل «⛔ حجم تمام شده».
+- هدرهای `Announce`، `Support-Url` و `Profile-Web-Page-Url` از تنظیمات اشتراک می‌آیند.
+- اگر لینک در مرورگر باز شود (`Accept: text/html`)، به‌جای متن base64 یک صفحه نشان داده می‌شود: مصرف، انقضا، QR، دکمه‌ی افزودن به Happ، Hiddify، v2rayNG، Streisand و Shadowrocket، و همه‌ی کانفیگ‌ها.
+- `subPathAliases` در کانفیگ پنل چند مسیر را هم‌زمان فعال می‌کند (مثلاً `"/api/sub"` برای لینک‌های Remnawave).
 - توکن ناشناخته جواب 404 می‌دهد. `POST /api/users/{id}/revoke` توکن و رمزها را عوض می‌کند.

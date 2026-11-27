@@ -87,8 +87,8 @@ export function TrafficChart({ data, height = 240 }: { data: DayPoint[]; height?
           })}
           <defs>
             <linearGradient id="asp-bar" x1="0" y1="0" x2="0" y2="1">
-              <stop offset="0" stopColor="var(--mantine-color-cyan-5)" />
-              <stop offset="1" stopColor="var(--mantine-color-iris-5)" />
+              <stop offset="0" stopColor="var(--mantine-color-teal-4)" />
+              <stop offset="1" stopColor="var(--mantine-color-brand-4)" />
             </linearGradient>
           </defs>
         </svg>

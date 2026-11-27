@@ -35,11 +35,13 @@ Asanspart installer
 
 Usage: install.sh [command] [options]
 
-Commands:
-  panel        install the panel (default when you pick it from the menu)
-  node         install a node on this server
-  update       replace the program with a newer version and restart
-  uninstall    remove the services and the program (data stays unless --purge)
+Commands (with no command, a menu asks):
+  panel                 install the panel
+  node                  install a node on this server
+  update [panel|node]   install the newest version and restart (default: both)
+  uninstall panel|node|all
+                        remove a service (its data stays unless --purge)
+  status                show what is installed and running
 
 Options for everything:
   --version TAG      install this release, such as v0.2.0 (default: the latest)
@@ -67,6 +69,7 @@ Panel options:
 Node options:
   --panel-ip IP      address of the panel; only it may control the node
   --api-port N       node API port (default: 62050)
+  --no-geo           do not download geoip.dat and geosite.dat
 
 Uninstall options:
   --purge            also delete the configuration and data
@@ -74,13 +77,15 @@ EOF
 }
 
 # --- arguments ---------------------------------------------------------------
-CMD=""; VERSION=""; BINARY=""; URL=""; NO_SERVICE=0; YES=0
+CMD=""; TARGET=""; VERSION=""; BINARY=""; URL=""; NO_SERVICE=0; YES=0
 DOMAIN=""; EMAIL=""; PORT=""; MODE=""; SUB_PORT=""; DB_URL=""; OWNER=""; OWNER_PW=""
-PANEL_IP=""; API_PORT=""; PURGE=0; PUBLIC_IP=""
+PANEL_IP=""; API_PORT=""; PURGE=0; PUBLIC_IP=""; NO_GEO=0
 
 while (($#)); do
   case "$1" in
-    panel|node|update|uninstall) CMD="$1" ;;
+    panel|node|all|update|uninstall|status)
+      if [[ -z "$CMD" ]]; then CMD="$1"; elif [[ -z "$TARGET" ]]; then TARGET="$1"; else die "unexpected: $1"; fi ;;
+    --no-geo) NO_GEO=1 ;;
     --version) VERSION="${2:?}"; shift ;;
     --binary) BINARY="${2:?}"; shift ;;
     --url) URL="${2:?}"; shift ;;
@@ -310,7 +315,11 @@ install_panel() {
   else
     setup_database
     step "writing the configuration"
-    local args=(panel init -config "$PANEL_CONF" -database-url "$DB_URL" -listen ":$PORT" -data-dir "$PANEL_DATA")
+    # The configuration is written beside its place and moved there only when
+    # everything worked, so a failed install can simply be run again.
+    local newconf="$PANEL_CONF.new"
+    rm -f "$newconf"
+    local args=(panel init -config "$newconf" -database-url "$DB_URL" -listen ":$PORT" -data-dir "$PANEL_DATA")
     ip="$(public_ip)"
     case "$MODE" in
       acme) args+=(-acme-domain "$DOMAIN"); [[ -n "$EMAIL" ]] && args+=(-acme-email "$EMAIL") ;;
@@ -321,13 +330,18 @@ install_panel() {
       http) ;;
     esac
     "$BIN" "${args[@]}" >/dev/null
+
+    step "creating the first account"
+    local out
+    if ! out="$("$BIN" admin create-owner -config "$newconf" -username "${OWNER:-admin}" ${OWNER_PW:+-password "$OWNER_PW"} 2>&1)"; then
+      rm -f "$newconf"
+      die "could not create the first account: $out"
+    fi
+    OWNER_PW="$(printf '%s\n' "$out" | awk -F': ' '/^Password:/ {print $2; exit}')"
+    mv -f "$newconf" "$PANEL_CONF"
     chown -R "$SERVICE_USER:$SERVICE_USER" "$PANEL_DATA"
     chown "$SERVICE_USER:$SERVICE_USER" "$PANEL_CONF"
     chmod 0750 "$CONF_DIR"; chown "root:$SERVICE_USER" "$CONF_DIR"
-
-    step "creating the first account"
-    local out; out="$("$BIN" admin create-owner -config "$PANEL_CONF" -username "${OWNER:-admin}" ${OWNER_PW:+-password "$OWNER_PW"})"
-    OWNER_PW="$(printf '%s\n' "$out" | awk -F': ' '/^Password:/ {print $2; exit}')"
     ok "account ready"
   fi
 
@@ -424,6 +438,7 @@ install_node() {
 
   mkdir -p "$NODE_DATA"
   chmod 0700 "$NODE_DATA"
+  fetch_geo
   local key
   key="$("$BIN" node init -data-dir "$NODE_DATA" -port "$API_PORT" | awk 'NF {l=$0} END {print l}')"
   [[ "$key" == asnode1.* ]] || die "could not create the node key"
@@ -470,52 +485,135 @@ EOF
   fi
 }
 
+# fetch_geo puts geoip.dat and geosite.dat where the node's Xray reads them.
+# The panel sends its own copies too (Profiles → Node files), which win.
+fetch_geo() {
+  [[ $NO_GEO -eq 0 ]] || return 0
+  local dir="$NODE_DATA/assets" base="${ASANSPART_GEO_BASE:-https://github.com/Loyalsoldier/v2ray-rules-dat/releases/latest/download}"
+  mkdir -p "$dir"
+  local f
+  for f in geoip.dat geosite.dat; do
+    [[ -s "$dir/$f" ]] && continue
+    if curl -fsSL --retry 2 --connect-timeout 10 -m 120 -o "$dir/$f.tmp" "$base/$f" 2>/dev/null; then
+      mv -f "$dir/$f.tmp" "$dir/$f"; ok "downloaded $f"
+    else
+      rm -f "$dir/$f.tmp"
+      warn "could not download $f; upload it in the panel (Profiles → Node files) if your rules use geoip or geosite"
+    fi
+  done
+}
+
 # --- update and uninstall ----------------------------------------------------
 do_update() {
   [[ -x "$BIN" ]] || die "nothing is installed (no $BIN)"
+  case "${TARGET:-both}" in
+    panel|node|both|all) ;;
+    *) die "update what? panel or node" ;;
+  esac
   install_binary
+  # One program serves both, so every service on this server restarts.
   if systemd_ok; then
     for s in asanspart asanspart-node; do
       [[ -f "$UNIT_DIR/$s.service" ]] && { systemctl restart "$s"; ok "restarted $s"; }
     done
   fi
+  [[ "${TARGET:-both}" != panel && -d "$NODE_DATA" ]] && fetch_geo
+  ok "updated to $("$BIN" version 2>/dev/null | awk '{print $2}')"
+}
+
+remove_service() { # remove_service NAME
+  if [[ -f "$UNIT_DIR/$1.service" ]]; then
+    systemd_ok && { systemctl disable --now "$1" >/dev/null 2>&1 || true; }
+    rm -f "$UNIT_DIR/$1.service"
+    ok "removed service $1"
+  fi
 }
 
 do_uninstall() {
+  local what="${TARGET:-}"
+  if [[ -z "$what" ]]; then
+    [[ -n "$TTY" ]] || die "uninstall what? panel, node or all"
+    say "  1) حذف پنل / Remove the panel"
+    say "  2) حذف نود / Remove the node"
+    say "  3) حذف هر دو / Remove both"
+    ask "Choose" ""
+    case "$REPLY" in 1) what=panel ;; 2) what=node ;; 3) what=all ;; *) die "cancelled" ;; esac
+  fi
+  [[ "$what" =~ ^(panel|node|all)$ ]] || die "uninstall what? panel, node or all"
   if [[ $YES -eq 0 && -n "$TTY" ]]; then
-    ask "Remove Asanspart$([[ $PURGE -eq 1 ]] && echo ' AND ITS DATA') from this server? Type yes" "no"
+    ask "Remove the $what$([[ $PURGE -eq 1 ]] && echo ' AND ITS DATA') from this server? Type yes" "no"
     [[ "$REPLY" == yes ]] || die "cancelled"
   fi
+  if [[ "$what" == panel || "$what" == all ]]; then
+    remove_service asanspart
+    if [[ $PURGE -eq 1 ]]; then
+      rm -rf "$CONF_DIR" "$PANEL_DATA"
+      ok "deleted the panel configuration and data"
+      say "The PostgreSQL database 'asanspart' was left alone. To delete it:"
+      say "  su postgres -c \"psql -c 'DROP DATABASE asanspart' -c 'DROP ROLE asanspart'\""
+    else
+      say "Panel configuration and data were kept ($CONF_DIR, $PANEL_DATA). Use --purge to delete them."
+    fi
+  fi
+  if [[ "$what" == node || "$what" == all ]]; then
+    remove_service asanspart-node
+    if [[ $PURGE -eq 1 ]]; then
+      rm -rf "$NODE_DATA"
+      ok "deleted the node data"
+    else
+      say "Node data was kept ($NODE_DATA). With --purge it is deleted, and a new install then gets a new key."
+    fi
+  fi
+  if systemd_ok; then systemctl daemon-reload; fi
+  # The program stays while anything on this server still uses it.
+  if [[ ! -f "$UNIT_DIR/asanspart.service" && ! -f "$UNIT_DIR/asanspart-node.service" && ! -f "$PANEL_CONF" && ! -d "$NODE_DATA" ]]; then
+    rm -f "$BIN"
+    ok "removed $BIN"
+  fi
+}
+
+do_status() {
+  if [[ -x "$BIN" ]]; then ok "program: $("$BIN" version 2>/dev/null | head -1)"; else warn "program: not installed"; fi
+  local s label port
   for s in asanspart asanspart-node; do
+    label=panel; [[ $s == asanspart-node ]] && label=node
     if [[ -f "$UNIT_DIR/$s.service" ]]; then
-      systemd_ok && { systemctl disable --now "$s" >/dev/null 2>&1 || true; }
-      rm -f "$UNIT_DIR/$s.service"
-      ok "removed service $s"
+      if systemd_ok && systemctl is-active --quiet "$s"; then ok "$label: running"; else warn "$label: installed, not running (journalctl -u $s)"; fi
+    else
+      say "  $label: not installed"
     fi
   done
-  systemd_ok && systemctl daemon-reload || true
-  rm -f "$BIN"
-  if [[ $PURGE -eq 1 ]]; then
-    rm -rf "$CONF_DIR" "$PANEL_DATA" "$NODE_DATA"
-    ok "deleted the configuration and data"
-    say "The PostgreSQL database 'asanspart' was left alone. To delete it:"
-    say "  su postgres -c \"psql -c 'DROP DATABASE asanspart' -c 'DROP ROLE asanspart'\""
-  else
-    say "Configuration and data were kept ($CONF_DIR, $PANEL_DATA, $NODE_DATA). Use --purge to delete them."
+  if [[ -f "$PANEL_CONF" && -x "$BIN" ]]; then
+    say "  panel address: $("$BIN" panel url -config "$PANEL_CONF" -host "$(public_ip)" 2>/dev/null || true)"
   fi
+  if [[ -f "$NODE_DATA/secret" && -x "$BIN" ]]; then
+    port="$(grep -o -- '-listen :[0-9]*' "$UNIT_DIR/asanspart-node.service" 2>/dev/null | grep -o '[0-9]*$' || true)"
+    say "  node key: $("$BIN" node key -data-dir "$NODE_DATA" -listen ":${port:-62050}" 2>/dev/null || true)"
+  fi
+  return 0
 }
 
 # --- main --------------------------------------------------------------------
 if [[ -z "$CMD" ]]; then
-  if [[ -n "$TTY" ]]; then
-    say "${B}Asanspart${N}"
-    say "  1) نصب پنل / Install the panel"
-    say "  2) نصب نود / Install a node"
-    ask "Choose" "1"
-    [[ "$REPLY" == 2 ]] && CMD=node || CMD=panel
-  else
-    die "say what to install: panel or node (try --help)"
-  fi
+  [[ -n "$TTY" ]] || die "say what to do: panel, node, update, uninstall or status (try --help)"
+  say ""
+  say "${B}Asanspart${N}"
+  say "  1) نصب پنل          Install the panel"
+  say "  2) نصب نود          Install a node"
+  say "  3) به‌روزرسانی       Update"
+  say "  4) حذف پنل          Remove the panel"
+  say "  5) حذف نود          Remove the node"
+  say "  6) وضعیت            Status"
+  ask "Choose" "1"
+  case "$REPLY" in
+    1) CMD=panel ;;
+    2) CMD=node ;;
+    3) CMD=update ;;
+    4) CMD=uninstall; TARGET=panel ;;
+    5) CMD=uninstall; TARGET=node ;;
+    6) CMD=status ;;
+    *) die "unknown choice: $REPLY" ;;
+  esac
 fi
 
 case "$CMD" in
@@ -523,4 +621,6 @@ case "$CMD" in
   node) install_node ;;
   update) do_update ;;
   uninstall) do_uninstall ;;
+  status) do_status ;;
+  all) die "use: uninstall all" ;;
 esac

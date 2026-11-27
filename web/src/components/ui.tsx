@@ -12,7 +12,7 @@ export function PageHeader({ title, subtitle, icon, actions }: { title: string; 
     <Group justify="space-between" align="flex-end" mb="lg" gap="md" wrap="wrap">
       <Group gap="md" wrap="nowrap">
         {icon && (
-          <ThemeIcon size={46} radius="md" variant="gradient" style={{ boxShadow: '0 10px 26px -10px rgba(109,81,255,.7)' }}>
+          <ThemeIcon size={46} radius="md" variant="gradient" style={{ boxShadow: '0 10px 26px -12px rgba(193,239,51,.6)' }}>
             {icon}
           </ThemeIcon>
         )}
@@ -32,7 +32,7 @@ export function PageHeader({ title, subtitle, icon, actions }: { title: string; 
   );
 }
 
-export function StatCard({ label, value, hint, icon, color = 'iris' }: { label: string; value: ReactNode; hint?: ReactNode; icon: ReactNode; color?: string }) {
+export function StatCard({ label, value, hint, icon, color = 'brand' }: { label: string; value: ReactNode; hint?: ReactNode; icon: ReactNode; color?: string }) {
   return (
     <Card>
       <Group justify="space-between" align="flex-start" wrap="nowrap">
@@ -90,7 +90,7 @@ export function StatusBadge({ status, online }: { status: UserStatus; online?: b
 export function usageColor(ratio: number) {
   if (ratio >= 0.95) return 'red';
   if (ratio >= 0.8) return 'orange';
-  return 'iris';
+  return 'brand';
 }
 
 export function UsageBar({ used, limit, compact }: { used: number; limit: number; compact?: boolean }) {
@@ -114,10 +114,10 @@ export function UsageBar({ used, limit, compact }: { used: number; limit: number
             width: limit > 0 ? `${Math.max(ratio * 100, used > 0 ? 2 : 0)}%` : '100%',
             background:
               limit > 0
-                ? color === 'iris'
-                  ? 'linear-gradient(90deg, var(--mantine-color-iris-5), var(--mantine-color-cyan-5))'
+                ? color === 'brand'
+                  ? 'linear-gradient(90deg, var(--mantine-color-brand-4), var(--mantine-color-teal-4))'
                   : `var(--mantine-color-${color}-5)`
-                : 'linear-gradient(90deg, var(--mantine-color-iris-5), var(--mantine-color-cyan-5))',
+                : 'linear-gradient(90deg, var(--mantine-color-brand-4), var(--mantine-color-teal-4))',
             opacity: limit > 0 ? 1 : 0.35,
           }}
         />
