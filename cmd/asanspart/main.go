@@ -18,12 +18,26 @@ const usage = `Usage: asanspart <command> [arguments]
 
 Commands:
   version                      print the version
+
+  panel init [-config path] [-database-url url] [-listen addr] [-force]
+                               write a new panel configuration with a random
+                               secret key and secret path
+  panel run [-config path]     run the panel (migrates the database first)
+  db migrate [-config path]    apply database migrations
+
+  admin create-owner -username name [-password pw] [-config path]
+                               create an owner account; prints the password
+  admin reset-password -username name [-password pw] [-disable-2fa] [-config path]
+                               set a new password and sign the account out
+
   outbound parse [-o format] [input]
                                parse share links, a base64 subscription,
                                a WireGuard .conf or core JSON, and print
                                what was found. input is the text itself,
                                @file to read a file, or - (default) for stdin.
                                format: all (default), spec, xray, singbox, link
+
+The configuration file defaults to ` + "/etc/asanspart/panel.json" + `.
 `
 
 func main() {
@@ -38,34 +52,45 @@ func run(args []string, stdin io.Reader, stdout io.Writer) error {
 		fmt.Fprint(stdout, usage)
 		return nil
 	}
+	sub := ""
+	if len(args) > 1 {
+		sub = args[1]
+	}
 	switch args[0] {
 	case "version", "--version", "-v":
 		fmt.Fprintln(stdout, buildinfo.String())
 		return nil
-	case "outbound":
-		if len(args) < 2 || args[1] != "parse" {
-			return errors.New("usage: asanspart outbound parse [-o format] [input]")
-		}
-		return outboundParse(args[2:], stdin, stdout)
 	case "help", "-h", "--help":
 		fmt.Fprint(stdout, usage)
 		return nil
+	case "outbound":
+		if sub != "parse" {
+			return errors.New("usage: asanspart outbound parse [-o format] [input]")
+		}
+		return outboundParse(args[2:], stdin, stdout)
+	case "panel":
+		switch sub {
+		case "init":
+			return panelInit(args[2:], stdout)
+		case "run":
+			return panelRun(args[2:])
+		}
+		return errors.New("usage: asanspart panel init|run")
+	case "db":
+		if sub == "migrate" {
+			return dbMigrate(args[2:], stdout)
+		}
+		return errors.New("usage: asanspart db migrate")
+	case "admin":
+		switch sub {
+		case "create-owner":
+			return adminCreateOwner(args[2:], stdout)
+		case "reset-password":
+			return adminResetPassword(args[2:], stdout)
+		}
+		return errors.New("usage: asanspart admin create-owner|reset-password")
 	}
 	return fmt.Errorf("unknown command %q\n\n%s", args[0], usage)
-}
-
-// parseResult is what "outbound parse" prints for each item.
-type parseResult struct {
-	Kind    outbound.Kind           `json:"kind"`
-	Source  string                  `json:"source,omitempty"`
-	Error   string                  `json:"error,omitempty"`
-	Spec    *outbound.Spec          `json:"spec,omitempty"`
-	Engine  outbound.Engine         `json:"engine,omitempty"`
-	Issues  []outbound.Issue        `json:"issues,omitempty"`
-	Xray    map[string]any          `json:"xray,omitempty"`
-	Singbox *outbound.SingboxObject `json:"singbox,omitempty"`
-	Link    string                  `json:"link,omitempty"`
-	Notes   map[string]string       `json:"notes,omitempty"`
 }
 
 func outboundParse(args []string, stdin io.Reader, stdout io.Writer) error {
@@ -74,50 +99,29 @@ func outboundParse(args []string, stdin io.Reader, stdout io.Writer) error {
 	if err := fs.Parse(args); err != nil {
 		return err
 	}
+	switch *format {
+	case "all", "spec", "xray", "singbox", "link":
+	default:
+		return fmt.Errorf("unknown format %q", *format)
+	}
 	input, err := readInput(fs.Args(), stdin)
 	if err != nil {
 		return err
 	}
-
-	var results []parseResult
-	for i, it := range outbound.ParseAll(input) {
-		r := parseResult{Kind: it.Kind, Source: it.Source, Error: it.Error, Spec: it.Spec, Notes: map[string]string{}}
-		if s := it.Spec; s != nil {
-			tag := fmt.Sprintf("out-%d", i+1)
-			r.Issues = s.Validate()
-			if e, err := s.SelectEngine(); err == nil {
-				r.Engine = e
-			}
-			if x, err := s.ToXray(tag); err == nil {
-				r.Xray = x
-			} else {
-				r.Notes["xray"] = err.Error()
-			}
-			if sb, err := s.ToSingbox(tag); err == nil {
-				r.Singbox = sb
-			} else {
-				r.Notes["singbox"] = err.Error()
-			}
-			if l, err := s.ToLink(); err == nil {
-				r.Link = l
-			}
-		}
-		if len(r.Notes) == 0 {
-			r.Notes = nil
-		}
-		results = append(results, filterResult(r, *format))
-	}
+	results := outbound.Analyze(input)
 	if len(results) == 0 {
 		return outbound.ErrEmpty
 	}
-
+	for i := range results {
+		filterResult(&results[i], *format)
+	}
 	enc := json.NewEncoder(stdout)
 	enc.SetIndent("", "  ")
 	enc.SetEscapeHTML(false)
 	return enc.Encode(results)
 }
 
-func filterResult(r parseResult, format string) parseResult {
+func filterResult(r *outbound.Analysis, format string) {
 	switch format {
 	case "spec":
 		r.Xray, r.Singbox, r.Link, r.Notes = nil, nil, "", nil
@@ -128,7 +132,6 @@ func filterResult(r parseResult, format string) parseResult {
 	case "link":
 		r.Spec, r.Xray, r.Singbox, r.Notes = nil, nil, nil, nil
 	}
-	return r
 }
 
 func readInput(args []string, stdin io.Reader) (string, error) {
