@@ -50,3 +50,10 @@ jobs:
         working-directory: web
       - run: npm run build
         working-directory: web
+
+  installer:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - run: bash -n install.sh
+      - run: shellcheck install.sh

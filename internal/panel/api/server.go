@@ -45,7 +45,10 @@ type Options struct {
 	SubPath string
 	// SubTitle is the profile name client apps show.
 	SubTitle string
-	Logger   *slog.Logger
+	// SubBaseURL is the address subscription links are built from. Empty uses
+	// the address the panel is opened at.
+	SubBaseURL string
+	Logger     *slog.Logger
 }
 
 // Server serves the API.
@@ -113,6 +116,18 @@ func (s *Server) Handler() http.Handler {
 		r2.URL.Path = path
 		r2.URL.RawPath = ""
 		s.mux.ServeHTTP(w, r2)
+	})
+}
+
+// SubscriptionHandler serves only subscription links, for a separate port. It
+// answers 404 to everything else, including the panel itself.
+func (s *Server) SubscriptionHandler() http.Handler {
+	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		if token, ok := s.subToken(r.URL.Path); ok {
+			s.subscription(w, r, token)
+			return
+		}
+		w.WriteHeader(http.StatusNotFound)
 	})
 }
 

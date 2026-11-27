@@ -84,8 +84,9 @@ func (s *Server) me(r *http.Request, a *core.Actor) (any, error) {
 		*core.AccountView
 		Via     string `json:"via"`
 		SubPath string `json:"subPath"`
+		SubBase string `json:"subBase,omitempty"`
 		Version string `json:"version"`
-	}{v, a.Via, s.subPrefix, buildinfo.Version}, nil
+	}{v, a.Via, s.subPrefix, strings.TrimSuffix(s.opt.SubBaseURL, "/"), buildinfo.Version}, nil
 }
 
 // --- own account -------------------------------------------------------------

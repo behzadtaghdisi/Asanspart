@@ -20,8 +20,13 @@ Commands:
   version                      print the version
 
   panel init [-config path] [-database-url url] [-listen addr] [-force]
+             [-acme-domain d] [-acme-email e] [-self-signed host]
+             [-sub-listen addr] [-sub-base-url url] [-data-dir dir]
                                write a new panel configuration with a random
-                               secret key and secret path
+                               secret key and secret path, and optionally
+                               HTTPS (Let's Encrypt or self-signed)
+  panel url [-config path] [-host h]
+                               print the address the panel answers at
   panel run [-config path]     run the panel (migrates the database first)
   db migrate [-config path]    apply database migrations
 
@@ -81,8 +86,10 @@ func run(args []string, stdin io.Reader, stdout io.Writer) error {
 			return panelInit(args[2:], stdout)
 		case "run":
 			return panelRun(args[2:])
+		case "url":
+			return panelURL(args[2:], stdout)
 		}
-		return errors.New("usage: asanspart panel init|run")
+		return errors.New("usage: asanspart panel init|run|url")
 	case "node":
 		switch sub {
 		case "init":

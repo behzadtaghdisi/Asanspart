@@ -61,6 +61,7 @@ export interface Me {
   subAccounts: number;
   via: string;
   subPath: string;
+  subBase?: string;
   version: string;
 }
 

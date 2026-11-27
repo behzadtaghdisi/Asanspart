@@ -15,9 +15,10 @@ import type { User } from '../lib/types';
 import { Copy, CopyField, GBInput, KV, QR, StatusBadge, usageColor } from './ui';
 import { UserForm, patchBody } from './UserForm';
 
-export function subscriptionUrl(subPath: string, token: string) {
+/** subscriptionUrl builds a user's link. subBase is set when subscriptions are served on their own address. */
+export function subscriptionUrl(subPath: string, token: string, subBase?: string) {
   const prefix = subPath === '/' ? '' : subPath;
-  return `${window.location.origin}${prefix}/${token}`;
+  return `${subBase || window.location.origin}${prefix}/${token}`;
 }
 
 function decodeSub(text: string): string[] {
@@ -61,7 +62,7 @@ export function UserDrawer({ userId, onClose }: { userId: number | null; onClose
   const revoke = useAction(() => post(`/users/${userId}/revoke`), { invalidate: inv, success: t('لینک جدید ساخته شد', 'New link issued') });
   const remove = useAction(() => del(`/users/${userId}`), { invalidate: ['users'], success: t('کاربر حذف شد', 'User deleted'), onDone: onClose });
 
-  const subUrl = u ? subscriptionUrl(me.subPath, u.subToken) : '';
+  const subUrl = u ? subscriptionUrl(me.subPath, u.subToken, me.subBase) : '';
   const links = useQuery({
     queryKey: ['sub-links', u?.subToken, u?.updatedAt],
     queryFn: async () => {

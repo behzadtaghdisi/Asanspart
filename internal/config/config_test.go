@@ -65,3 +65,31 @@ func TestValidate(t *testing.T) {
 		t.Fatalf("Asia/Tehran: %v", err)
 	}
 }
+
+func TestTLSAndSubscriptionSettings(t *testing.T) {
+	c, _ := Defaults()
+	c.ACMEDomain = "panel.example.com"
+	if err := c.Validate(); err != nil {
+		t.Fatal(err)
+	}
+	c.Listen = ":443"
+	if got := c.URL("1.2.3.4"); got != "https://panel.example.com"+c.BasePath+"/" {
+		t.Fatalf("url %s", got)
+	}
+	c.Listen = ":2053"
+	if got := c.URL("1.2.3.4"); got != "https://panel.example.com:2053"+c.BasePath+"/" {
+		t.Fatalf("url %s", got)
+	}
+	c.TLSCert, c.TLSKey = "a", "b"
+	if err := c.Validate(); err == nil {
+		t.Fatal("acmeDomain with tlsCert must fail")
+	}
+	c.TLSCert, c.TLSKey, c.ACMEDomain = "", "", "no-dot"
+	if err := c.Validate(); err == nil {
+		t.Fatal("a name without a dot must fail")
+	}
+	c.ACMEDomain, c.SubBaseURL = "", "1.2.3.4:8080"
+	if err := c.Validate(); err == nil {
+		t.Fatal("subBaseUrl without a scheme must fail")
+	}
+}

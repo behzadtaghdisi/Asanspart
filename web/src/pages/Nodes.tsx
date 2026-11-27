@@ -1,11 +1,11 @@
 import {
-  Alert, Badge, Button, Card, Code, Group, Menu, Modal, MultiSelect, NumberInput, Select, SimpleGrid, Skeleton, Stack, Switch, Text, Textarea, TextInput, Tooltip,
+  Alert, Badge, Button, Card, Group, Menu, Modal, MultiSelect, NumberInput, Select, SimpleGrid, Skeleton, Stack, Switch, Text, Textarea, TextInput, Tooltip,
 } from '@mantine/core';
 import { modals } from '@mantine/modals';
 import { IconAlertTriangle, IconArrowDown, IconArrowUp, IconDots, IconEdit, IconPlus, IconServer2, IconTerminal2, IconTrash, IconUsers } from '@tabler/icons-react';
 import { useQuery } from '@tanstack/react-query';
 import { useState } from 'react';
-import { Empty, PageHeader } from '../components/ui';
+import { CopyField, Empty, PageHeader } from '../components/ui';
 import { del, get, post, put } from '../lib/api';
 import { useCan } from '../lib/auth';
 import { fieldError } from '../lib/errors';
@@ -289,15 +289,20 @@ function NodeModal({ node, onClose }: { node?: Node; onClose: () => void }) {
 function InstallHelp({ opened, onClose }: { opened: boolean; onClose: () => void }) {
   const { t } = useI18n();
   const panelIp = window.location.hostname;
+  const cmd = `bash <(curl -fsSL https://raw.githubusercontent.com/behzadtaghdisi/Asanspart/main/install.sh) node --panel-ip ${panelIp}`;
   return (
     <Modal opened={opened} onClose={onClose} title={t('نصب نود روی سرور', 'Install a node on a server')} size="lg">
       <Stack gap="md">
-        <Text size="sm">{t('۱. فایل asanspart را روی سرور بگذار (همان فایل پنل).', '1. Put the asanspart binary on the server (the same file as the panel).')}</Text>
-        <Text size="sm">{t('۲. کلید نود را بساز:', '2. Create the node key:')}</Text>
-        <Code block className="ltr">asanspart node init</Code>
-        <Text size="sm">{t('۳. نود را اجرا کن؛ فقط به IP پنل جواب می‌دهد:', '3. Run the node; it answers only the panel’s IP:')}</Text>
-        <Code block className="ltr">{`asanspart node run -panel-ip ${panelIp}`}</Code>
-        <Text size="sm">{t('۴. کلیدی که چاپ شد (asnode1.…) را در «نود جدید» وارد کن. پورت API نود ۶۲۰۵۰ است و باید از پنل باز باشد.', '4. Paste the printed key (asnode1.…) in “New node”. The node API listens on port 62050, which the panel must reach.')}</Text>
+        <Text size="sm">{t('۱. روی سرور جدید (به‌عنوان root) این دستور را بزن:', '1. On the new server, as root, run:')}</Text>
+        <CopyField label="" value={cmd} />
+        <Text size="sm">{t('۲. در پایان یک «کلید نود» (asnode1.…) چاپ می‌شود. آن را در «نود جدید» همین صفحه وارد کن، همراه با آدرس سرور.', '2. It prints a node key (asnode1.…). Enter it under “New node” on this page, with the server address.')}</Text>
+        <Text size="sm">{t(
+          'فقط پنل به نود وصل می‌شود، نه برعکس. پورت ۶۲۰۵۰ سرور نود باید از IP پنل باز باشد، و پورت اینباندهای پروفایل از همه جا.',
+          'Only the panel connects to the node, never the other way round. The node’s port 62050 must be open to the panel’s IP, and the profile’s inbound ports to everyone.',
+        )}</Text>
+        <Text size="sm" c="dimmed">
+          {t('اگر IP پنل با آدرسی که الان در مرورگر می‌بینی فرق دارد (مثلاً پشت دامنه)، آدرس داخل دستور را عوض کن.', 'If the panel’s IP differs from the address in your browser (for example behind a domain), change the address in the command.')}
+        </Text>
       </Stack>
     </Modal>
   );

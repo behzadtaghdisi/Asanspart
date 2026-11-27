@@ -10,6 +10,7 @@ import (
 	"net/http"
 	"os"
 	"os/signal"
+	"path/filepath"
 	"syscall"
 	"time"
 
@@ -23,6 +24,7 @@ import (
 	"github.com/behzadtaghdisi/asanspart/internal/panel/api"
 	"github.com/behzadtaghdisi/asanspart/internal/panel/syncer"
 	"github.com/behzadtaghdisi/asanspart/internal/policy"
+	"github.com/behzadtaghdisi/asanspart/internal/tlsutil"
 )
 
 func panelInit(args []string, stdout io.Writer) error {
@@ -31,6 +33,12 @@ func panelInit(args []string, stdout io.Writer) error {
 	dbURL := fs.String("database-url", "", "PostgreSQL connection string")
 	listen := fs.String("listen", "", `listen address, such as ":2053"`)
 	force := fs.Bool("force", false, "overwrite an existing file (a new secret key disables existing 2FA)")
+	acmeDomain := fs.String("acme-domain", "", "serve HTTPS with a free Let's Encrypt certificate for this domain")
+	acmeEmail := fs.String("acme-email", "", "email for Let's Encrypt expiry notices (optional)")
+	selfSigned := fs.String("self-signed", "", "serve HTTPS with a self-signed certificate for this IP or name")
+	subListen := fs.String("sub-listen", "", `extra address that serves only subscription links, such as ":8080"`)
+	subBase := fs.String("sub-base-url", "", `address subscription links are built from, such as "http://1.2.3.4:8080"`)
+	dataDir := fs.String("data-dir", "/var/lib/asanspart", "folder for certificates")
 	if err := fs.Parse(args); err != nil {
 		return err
 	}
@@ -47,10 +55,44 @@ func panelInit(args []string, stdout io.Writer) error {
 	if *listen != "" {
 		c.Listen = *listen
 	}
+	if *acmeDomain != "" {
+		c.ACMEDomain, c.ACMEEmail, c.ACMECacheDir = *acmeDomain, *acmeEmail, filepath.Join(*dataDir, "acme")
+	}
+	if *selfSigned != "" {
+		cert, key, err := tlsutil.SelfSigned(filepath.Join(*dataDir, "tls"), []string{*selfSigned})
+		if err != nil {
+			return err
+		}
+		c.TLSCert, c.TLSKey = cert, key
+	}
+	if *subListen != "" {
+		c.SubListen = *subListen
+	}
+	if *subBase != "" {
+		c.SubBaseURL = *subBase
+	}
 	if err := c.Save(*path); err != nil {
 		return err
 	}
 	fmt.Fprintf(stdout, "Wrote %s\nThe panel will answer at %s\n", *path, c.URL("SERVER-IP"))
+	if c.SubListen != "" {
+		fmt.Fprintf(stdout, "Subscriptions are also served at %s\n", c.SubListen)
+	}
+	return nil
+}
+
+func panelURL(args []string, stdout io.Writer) error {
+	fs := flag.NewFlagSet("panel url", flag.ContinueOnError)
+	path := fs.String("config", config.DefaultPath, "configuration file")
+	host := fs.String("host", "SERVER-IP", "address to show when the panel has no domain")
+	if err := fs.Parse(args); err != nil {
+		return err
+	}
+	c, err := config.Load(*path)
+	if err != nil {
+		return err
+	}
+	fmt.Fprintln(stdout, c.URL(*host))
 	return nil
 }
 
@@ -105,23 +147,58 @@ func panelRun(args []string) error {
 		log.Warn("no owner account yet; create one with: asanspart admin create-owner -username NAME")
 	}
 
-	srv := &http.Server{
-		Addr: c.Listen,
-		Handler: api.New(svc, api.Options{BasePath: c.BasePath, TrustProxy: c.TrustProxy, SubPath: c.SubPath,
-			SubTitle: c.SubTitle, Logger: log}).Handler(),
-		ReadHeaderTimeout: 10 * time.Second,
-		ReadTimeout:       30 * time.Second,
-		WriteTimeout:      60 * time.Second,
-		IdleTimeout:       2 * time.Minute,
+	server := api.New(svc, api.Options{BasePath: c.BasePath, TrustProxy: c.TrustProxy, SubPath: c.SubPath,
+		SubTitle: c.SubTitle, SubBaseURL: c.SubBaseURL, Logger: log})
+	newServer := func(addr string, h http.Handler) *http.Server {
+		return &http.Server{
+			Addr:              addr,
+			Handler:           h,
+			ReadHeaderTimeout: 10 * time.Second,
+			ReadTimeout:       30 * time.Second,
+			WriteTimeout:      60 * time.Second,
+			IdleTimeout:       2 * time.Minute,
+		}
+	}
+	srv := newServer(c.Listen, server.Handler())
+	servers := []*http.Server{srv}
+	errc := make(chan error, 3)
+	tlsOn := c.TLSCert != "" || c.ACMEDomain != ""
+
+	if c.ACMEDomain != "" {
+		cache := c.ACMECacheDir
+		if cache == "" {
+			cache = "/var/lib/asanspart/acme"
+		}
+		m := tlsutil.ACME(c.ACMEDomain, c.ACMEEmail, cache)
+		srv.TLSConfig = m.TLSConfig()
+		// Let's Encrypt checks the domain through port 80 (and through port
+		// 443 when the panel listens there).
+		challenge := newServer(":80", tlsutil.ChallengeHandler(m))
+		servers = append(servers, challenge)
+		go func() {
+			if err := challenge.ListenAndServe(); err != nil && !errors.Is(err, http.ErrServerClosed) {
+				log.Warn("certificate challenge port 80 unavailable; renewals may fail", "error", err)
+			}
+		}()
+	}
+	if c.SubListen != "" {
+		sub := newServer(c.SubListen, server.SubscriptionHandler())
+		servers = append(servers, sub)
+		go func() {
+			log.Info("subscriptions listening", "addr", c.SubListen)
+			errc <- sub.ListenAndServe()
+		}()
 	}
 	go syncer.New(svc, log).Run(ctx)
 
-	errc := make(chan error, 1)
 	go func() {
-		log.Info("panel listening", "version", buildinfo.Version, "addr", c.Listen, "tls", c.TLSCert != "")
-		if c.TLSCert != "" {
+		log.Info("panel listening", "version", buildinfo.Version, "addr", c.Listen, "tls", tlsOn)
+		switch {
+		case c.ACMEDomain != "":
+			errc <- srv.ListenAndServeTLS("", "")
+		case c.TLSCert != "":
 			errc <- srv.ListenAndServeTLS(c.TLSCert, c.TLSKey)
-		} else {
+		default:
 			errc <- srv.ListenAndServe()
 		}
 	}()
@@ -134,7 +211,13 @@ func panelRun(args []string) error {
 		log.Info("shutting down")
 		shutdown, cancel := context.WithTimeout(context.Background(), 10*time.Second)
 		defer cancel()
-		return srv.Shutdown(shutdown)
+		var first error
+		for _, s := range servers {
+			if err := s.Shutdown(shutdown); err != nil && first == nil {
+				first = err
+			}
+		}
+		return first
 	}
 	return nil
 }

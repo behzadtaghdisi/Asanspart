@@ -4,7 +4,7 @@
 
 A config and node management panel for Xray, sing-box and classic VPN protocols, with resellers, tunnels, any-protocol outbounds and migration from Remnawave.
 
-> **وضعیت:** در حال ساخت (فاز ۱). پنل با رابط کاربری کامل، نود، اینباند، شمارش ترافیک و سابسکریپشن کار می‌کنند. محدودیت سرعت و IP، نصب‌کننده و انتقال از Remnawave هنوز آماده نیستند.
+> **وضعیت:** در حال ساخت (فاز ۱). پنل با رابط کاربری کامل، نود، اینباند، شمارش ترافیک و سابسکریپشن کار می‌کنند. نصب‌کننده‌ی یک‌دستوری هم دارد. محدودیت سرعت و IP و انتقال از Remnawave هنوز آماده نیستند.
 
 <p align="center">
   <img src="docs/screenshots/dashboard-dark.jpg" alt="داشبورد" width="100%">
@@ -15,6 +15,7 @@ A config and node management panel for Xray, sing-box and classic VPN protocols,
 | ![کاربرها](docs/screenshots/users.jpg) | ![جزئیات کاربر](docs/screenshots/user.jpg) |
 | ![نودها](docs/screenshots/nodes.jpg) | ![حالت روشن و انگلیسی](docs/screenshots/dashboard-light-en.jpg) |
 
+- [نصب و اتصال نودها](docs/INSTALL.md)
 - [نقشه‌ی راه و تصمیم‌ها](docs/ROADMAP.md)
 - [معماری](docs/ARCHITECTURE.md)
 - [API](docs/API.md)
@@ -32,7 +33,19 @@ A config and node management panel for Xray, sing-box and classic VPN protocols,
 - **موتور اوت‌باند:** هر لینک یا کانفیگی را می‌گیرد و به کانفیگ Xray و sing-box تبدیل می‌کند (جزئیات پایین‌تر).
 - **API کامل** با کوکی و CSRF برای مرورگر و توکن برای ربات. ([مستندات](docs/API.md))
 
-## راه‌اندازی آزمایشی
+## نصب روی سرور
+
+روی Debian یا Ubuntu، به‌عنوان root:
+
+```bash
+bash <(curl -fsSL https://raw.githubusercontent.com/behzadtaghdisi/Asanspart/main/install.sh)
+```
+
+می‌پرسد پنل یا نود، و برای پنل دامنه (گواهی رایگان Let's Encrypt) یا IP (گواهی خودامضا). PostgreSQL، سرویس systemd و حساب اول را خودش می‌سازد. جزئیات، نصب نود، به‌روزرسانی و **مکانیزم اتصال نودها** در [docs/INSTALL.md](docs/INSTALL.md).
+
+> فایل‌های آماده با زدن tag (مثل `v0.2.0`) ساخته می‌شوند. تا اولین release، با `--binary` نصب کن (توضیحش در INSTALL.md).
+
+## راه‌اندازی دستی (توسعه)
 
 به PostgreSQL 16 یا بالاتر نیاز دارد.
 

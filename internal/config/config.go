@@ -34,6 +34,22 @@ type Panel struct {
 	// plain HTTP, for use behind a reverse proxy.
 	TLSCert string `json:"tlsCert,omitempty"`
 	TLSKey  string `json:"tlsKey,omitempty"`
+	// ACMEDomain turns on HTTPS with a free Let's Encrypt certificate for this
+	// domain, renewed automatically. The domain must point at this server, and
+	// port 80 (or the panel port, when it is 443) must be reachable from the
+	// internet. It excludes TLSCert.
+	ACMEDomain string `json:"acmeDomain,omitempty"`
+	// ACMEEmail receives expiry notices from Let's Encrypt. Optional.
+	ACMEEmail string `json:"acmeEmail,omitempty"`
+	// ACMECacheDir keeps the issued certificates between restarts.
+	ACMECacheDir string `json:"acmeCacheDir,omitempty"`
+	// SubListen is an extra address that serves only subscription links, such
+	// as ":8080". Use it when the panel has a self-signed certificate, which
+	// client apps refuse, so subscriptions can still be fetched.
+	SubListen string `json:"subListen,omitempty"`
+	// SubBaseURL is the address subscription links are built from, such as
+	// "http://1.2.3.4:8080". Empty uses the address the panel is opened at.
+	SubBaseURL string `json:"subBaseUrl,omitempty"`
 	// TrustProxy reads the client address from X-Forwarded-For. Turn it on
 	// only behind a proxy you control.
 	TrustProxy bool `json:"trustProxy,omitempty"`
@@ -104,12 +120,18 @@ func randomAlnum(n int) (string, error) {
 // URL returns the panel's address for a host, such as "http://1.2.3.4:2053/abc/".
 func (c *Panel) URL(host string) string {
 	scheme := "http"
-	if c.TLSCert != "" {
+	if c.TLSCert != "" || c.ACMEDomain != "" {
 		scheme = "https"
 	}
 	addr := c.Listen
+	if c.ACMEDomain != "" {
+		host = c.ACMEDomain
+	}
 	if strings.HasPrefix(addr, ":") {
 		addr = host + addr
+	}
+	if scheme == "https" && strings.HasSuffix(addr, ":443") {
+		addr = strings.TrimSuffix(addr, ":443")
 	}
 	return scheme + "://" + addr + c.BasePath + "/"
 }
@@ -168,6 +190,17 @@ func (c *Panel) Validate() error {
 	}
 	if (c.TLSCert == "") != (c.TLSKey == "") {
 		return errors.New("tlsCert and tlsKey must be set together")
+	}
+	if c.ACMEDomain != "" {
+		if c.TLSCert != "" {
+			return errors.New("acmeDomain and tlsCert cannot be used together")
+		}
+		if strings.ContainsAny(c.ACMEDomain, "/: ") || !strings.Contains(c.ACMEDomain, ".") {
+			return errors.New("acmeDomain must be a domain name such as panel.example.com")
+		}
+	}
+	if c.SubBaseURL != "" && !strings.HasPrefix(c.SubBaseURL, "http://") && !strings.HasPrefix(c.SubBaseURL, "https://") {
+		return errors.New("subBaseUrl must start with http:// or https://")
 	}
 	if c.TimeZone != "" {
 		if _, err := time.LoadLocation(c.TimeZone); err != nil {

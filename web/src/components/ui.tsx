@@ -144,9 +144,11 @@ export function Copy({ value, size = 'sm' }: { value: string; size?: 'xs' | 'sm'
 export function CopyField({ label, value }: { label: string; value: string }) {
   return (
     <div>
-      <Text size="xs" c="dimmed" fw={600} mb={4}>
-        {label}
-      </Text>
+      {label && (
+        <Text size="xs" c="dimmed" fw={600} mb={4}>
+          {label}
+        </Text>
+      )}
       <Group
         gap={6}
         wrap="nowrap"
