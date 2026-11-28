@@ -1,0 +1,753 @@
+import {
+  Alert, Badge, Box, Button, Card, Code, Group, Modal, ScrollArea, SegmentedControl, Select, SimpleGrid, Stack, Tabs, Text, Textarea,
+} from '@mantine/core';
+import { useMediaQuery } from '@mantine/hooks';
+import {
+  IconArrowsShuffle, IconBraces, IconKey, IconLock, IconPlus, IconRadar, IconRefresh, IconSettings, IconTrash, IconWand,
+} from '@tabler/icons-react';
+import { useEffect, useState } from 'react';
+import { post } from '../lib/api';
+import { notifyError } from '../lib/errors';
+import { useI18n } from '../lib/i18n';
+import { AreaF, MultiF, NumF, SelectF, SwitchF, TagsF, TextF, getPath, removePath, setPath, type Json } from './form/bind';
+
+// --- helpers ---------------------------------------------------------------------
+
+export const MANAGED = ['vless', 'vmess', 'trojan', 'shadowsocks'];
+const SS2022 = ['2022-blake3-aes-128-gcm', '2022-blake3-aes-256-gcm', '2022-blake3-chacha20-poly1305'];
+const SS_METHODS = [...SS2022, 'aes-128-gcm', 'aes-256-gcm', 'chacha20-ietf-poly1305', 'xchacha20-ietf-poly1305'];
+const TRANSPORTS = ['raw', 'xhttp', 'ws', 'grpc', 'httpupgrade', 'kcp'];
+const TRANSPORT_KEYS: Record<string, string> = {
+  raw: 'rawSettings', tcp: 'tcpSettings', ws: 'wsSettings', grpc: 'grpcSettings', xhttp: 'xhttpSettings', httpupgrade: 'httpupgradeSettings', kcp: 'kcpSettings',
+};
+const FINGERPRINTS = ['chrome', 'firefox', 'safari', 'ios', 'android', 'edge', '360', 'qq', 'random', 'randomized'];
+
+export const hex = (n: number) => Array.from(crypto.getRandomValues(new Uint8Array(n)), (b) => b.toString(16).padStart(2, '0')).join('');
+const b64 = (n: number) => btoa(String.fromCharCode(...crypto.getRandomValues(new Uint8Array(n))));
+export const ssKey = (method: string) => b64(method === '2022-blake3-aes-128-gcm' ? 16 : 32);
+export const randPath = () => '/' + hex(6);
+
+export function network(raw: Json): string {
+  const n = getPath(raw, 'streamSettings.network') ?? 'raw';
+  return n === 'tcp' ? 'raw' : n === 'splithttp' ? 'xhttp' : n;
+}
+export function security(raw: Json): string {
+  return getPath(raw, 'streamSettings.security') ?? 'none';
+}
+
+/** problems lists what keeps an inbound from working. */
+export function problems(raw: Json, t: (fa: string, en: string) => string): string[] {
+  const p: string[] = [];
+  const proto = raw.protocol;
+  if (!raw.tag) p.push(t('نام (tag) لازم است', 'A tag is needed'));
+  if (!(raw.port >= 1 && raw.port <= 65535) && typeof raw.port !== 'string') p.push(t('پورت ۱ تا ۶۵۵۳۵', 'Port must be 1–65535'));
+  if (!MANAGED.includes(proto)) return p;
+  if (proto === 'shadowsocks' && SS2022.includes(getPath(raw, 'settings.method')) && !getPath(raw, 'settings.password')) p.push(t('کلید Shadowsocks 2022 لازم است', 'The Shadowsocks 2022 key is needed'));
+  const dec = getPath(raw, 'settings.decryption');
+  if (proto === 'vless' && dec && dec !== 'none' && !getPath(raw, '_asp.encryption')) p.push(t('کلید سمت کاربر VLESS Encryption خالی است', 'The client half of VLESS Encryption is missing'));
+  const sec = security(raw);
+  if (sec === 'reality') {
+    if (!getPath(raw, 'streamSettings.realitySettings.privateKey')) p.push(t('کلید خصوصی REALITY لازم است', 'The REALITY private key is needed'));
+    if (!getPath(raw, 'streamSettings.realitySettings.target') && !getPath(raw, 'streamSettings.realitySettings.dest')) p.push(t('مقصد REALITY لازم است', 'The REALITY target is needed'));
+    if (!(getPath(raw, 'streamSettings.realitySettings.serverNames') ?? []).length) p.push(t('حداقل یک SNI برای REALITY', 'At least one REALITY server name'));
+    if (!(getPath(raw, 'streamSettings.realitySettings.shortIds') ?? []).length) p.push(t('حداقل یک Short ID', 'At least one short ID'));
+    if (!['raw', 'grpc', 'xhttp'].includes(network(raw))) p.push(t('REALITY فقط با RAW، gRPC یا XHTTP', 'REALITY works with RAW, gRPC or XHTTP only'));
+  }
+  if (sec === 'tls') {
+    const certs: Json[] = getPath(raw, 'streamSettings.tlsSettings.certificates') ?? [];
+    if (!certs.length) p.push(t('حداقل یک گواهی لازم است', 'At least one certificate is needed'));
+    certs.forEach((c, k) => {
+      const ok = (c.certificateFile && c.keyFile) || (c.certificate?.length && c.key?.length);
+      if (!ok) p.push(t(`گواهی ${k + 1} ناقص است`, `Certificate ${k + 1} is incomplete`));
+    });
+  }
+  if (network(raw) === 'grpc' && !getPath(raw, 'streamSettings.grpcSettings.serviceName')) p.push(t('نام سرویس gRPC لازم است', 'The gRPC service name is needed'));
+  return p;
+}
+
+/** summary is the one-line description of an inbound. */
+export function summary(raw: Json) {
+  const sec = security(raw);
+  return `${raw.protocol === 'shadowsocks' ? 'tcp,udp' : network(raw)}${sec !== 'none' ? ' + ' + sec : ''} : ${raw.port}`;
+}
+
+// --- templates --------------------------------------------------------------------
+
+async function realityKeys() {
+  return post<{ privateKey: string; publicKey: string }>('/tools/reality-keys');
+}
+
+const reality = async (r: Json): Promise<Json> => {
+  const k = await realityKeys();
+  return setPath(setPath(r, 'streamSettings.security', 'reality'), 'streamSettings.realitySettings', {
+    target: 'www.speedtest.net:443', serverNames: ['www.speedtest.net'], privateKey: k.privateKey, shortIds: ['', hex(8)],
+  });
+};
+const sniff = { enabled: true, destOverride: ['http', 'tls', 'quic'], routeOnly: true };
+
+export interface Template {
+  key: string;
+  fa: string;
+  en: string;
+  hint?: [string, string];
+  make: (tag: string) => Promise<Json>;
+}
+
+export const TEMPLATES: Template[] = [
+  { key: 'vless-reality', fa: 'VLESS + REALITY + Vision', en: 'VLESS + REALITY + Vision', hint: ['پیشنهادی؛ بدون دامنه', 'Recommended; no domain'], make: async (tag) => reality({ tag, port: 443, protocol: 'vless', settings: { decryption: 'none' }, streamSettings: { network: 'raw' }, sniffing: sniff }) },
+  { key: 'vless-xhttp-reality', fa: 'VLESS + XHTTP + REALITY', en: 'VLESS + XHTTP + REALITY', make: async (tag) => reality({ tag, port: 443, protocol: 'vless', settings: { decryption: 'none' }, streamSettings: { network: 'xhttp', xhttpSettings: { path: randPath(), mode: 'auto' } }, sniffing: sniff }) },
+  { key: 'vless-enc', fa: 'VLESS Encryption (پساکوانتومی)', en: 'VLESS Encryption (post-quantum)', hint: ['بدون TLS؛ کلید با دکمه ساخته می‌شود', 'No TLS; keys generated'], make: async (tag) => { const k = await post<{ x25519: { decryption: string; encryption: string } }>('/tools/vless-encryption'); return { tag, port: 8443, protocol: 'vless', settings: { decryption: k.x25519.decryption }, streamSettings: { network: 'raw' }, sniffing: sniff, _asp: { encryption: k.x25519.encryption } }; } },
+  { key: 'vless-ws', fa: 'VLESS + WS (برای CDN)', en: 'VLESS + WS (for a CDN)', hint: ['پشت کلودفلر با هاست', 'Behind Cloudflare, with a host'], make: async (tag) => ({ tag, port: 8080, protocol: 'vless', settings: { decryption: 'none' }, streamSettings: { network: 'ws', wsSettings: { path: randPath() } }, sniffing: sniff }) },
+  { key: 'vless-xhttp-cdn', fa: 'VLESS + XHTTP (برای CDN)', en: 'VLESS + XHTTP (for a CDN)', make: async (tag) => ({ tag, port: 2052, protocol: 'vless', settings: { decryption: 'none' }, streamSettings: { network: 'xhttp', xhttpSettings: { path: randPath(), mode: 'packet-up' } }, sniffing: sniff }) },
+  { key: 'vless-grpc-tls', fa: 'VLESS + gRPC + TLS', en: 'VLESS + gRPC + TLS', hint: ['دامنه و گواهی لازم است', 'Needs a domain and a certificate'], make: async (tag) => ({ tag, port: 2083, protocol: 'vless', settings: { decryption: 'none' }, streamSettings: { network: 'grpc', grpcSettings: { serviceName: hex(4) }, security: 'tls', tlsSettings: { alpn: ['h2'], certificates: [{}] } }, sniffing: sniff }) },
+  { key: 'trojan-tls', fa: 'Trojan + TLS', en: 'Trojan + TLS', hint: ['دامنه و گواهی لازم است', 'Needs a domain and a certificate'], make: async (tag) => ({ tag, port: 8443, protocol: 'trojan', settings: {}, streamSettings: { network: 'raw', security: 'tls', tlsSettings: { alpn: ['h2', 'http/1.1'], certificates: [{}] } }, sniffing: sniff }) },
+  { key: 'vmess-ws', fa: 'VMess + WS', en: 'VMess + WS', make: async (tag) => ({ tag, port: 2095, protocol: 'vmess', settings: {}, streamSettings: { network: 'ws', wsSettings: { path: randPath() } }, sniffing: sniff }) },
+  { key: 'ss2022', fa: 'Shadowsocks 2022', en: 'Shadowsocks 2022', make: async (tag) => ({ tag, port: 8388, protocol: 'shadowsocks', settings: { method: SS2022[0], password: ssKey(SS2022[0]), network: 'tcp,udp' }, sniffing: sniff }) },
+];
+
+// --- the editor ---------------------------------------------------------------------
+
+export function InboundEditor({ initial, takenTags, onSave, onClose }: { initial: Json; takenTags: string[]; onSave: (raw: Json) => void; onClose: () => void }) {
+  const i = useI18n();
+  const { t } = i;
+  const mobile = useMediaQuery('(max-width: 48em)');
+  const [raw, setRaw] = useState<Json>(initial);
+  const [tab, setTab] = useState<string | null>('basics');
+  const [text, setText] = useState('');
+  const [textErr, setTextErr] = useState('');
+  const issues = problems(raw, t);
+  if (raw.tag && takenTags.includes(raw.tag)) issues.unshift(t('این نام تکراری است', 'This tag is used twice'));
+  const b = { value: raw, onChange: setRaw };
+  const proto = raw.protocol;
+  const isSS = proto === 'shadowsocks';
+  const net = network(raw);
+  const sec = security(raw);
+
+  const switchTab = (next: string | null) => {
+    if (tab === 'json' && next !== 'json') {
+      try {
+        setRaw(JSON.parse(text));
+        setTextErr('');
+      } catch (e) {
+        setTextErr((e as Error).message);
+        return;
+      }
+    }
+    if (next === 'json') setText(JSON.stringify(raw, null, 2));
+    setTab(next);
+  };
+
+  return (
+    <Modal
+      opened
+      onClose={onClose}
+      fullScreen={mobile}
+      size={880}
+      title={
+        <Group gap="sm">
+          <Badge variant="filled" color="brand" className="ltr">
+            {proto}
+          </Badge>
+          <Text fw={800} className="ltr">
+            {raw.tag || t('اینباند جدید', 'New inbound')}
+          </Text>
+          <Text size="xs" c="dimmed" className="ltr">
+            {summary(raw)}
+          </Text>
+        </Group>
+      }
+    >
+      <Stack>
+        {issues.length > 0 && (
+          <Alert color="red" variant="light" p="xs">
+            {issues.map((x) => (
+              <Text key={x} size="xs">
+                • {x}
+              </Text>
+            ))}
+          </Alert>
+        )}
+        <Tabs value={tab} onChange={switchTab} variant="pills" radius="md">
+          <ScrollArea type="never">
+            <Tabs.List style={{ flexWrap: 'nowrap' }}>
+              <Tabs.Tab value="basics" leftSection={<IconSettings size={15} />}>{t('پایه', 'Basics')}</Tabs.Tab>
+              <Tabs.Tab value="protocol" leftSection={<IconKey size={15} />}>{t('پروتکل', 'Protocol')}</Tabs.Tab>
+              {!isSS && <Tabs.Tab value="stream" leftSection={<IconArrowsShuffle size={15} />}>{t('انتقال', 'Transport')}</Tabs.Tab>}
+              {!isSS && <Tabs.Tab value="security" leftSection={<IconLock size={15} />}>{t('امنیت', 'Security')}</Tabs.Tab>}
+              <Tabs.Tab value="sniffing" leftSection={<IconRadar size={15} />}>{t('Sniffing', 'Sniffing')}</Tabs.Tab>
+              <Tabs.Tab value="json" leftSection={<IconBraces size={15} />}>JSON</Tabs.Tab>
+            </Tabs.List>
+          </ScrollArea>
+
+          <Tabs.Panel value="basics" pt="md">
+            <BasicsTab {...b} />
+          </Tabs.Panel>
+          <Tabs.Panel value="protocol" pt="md">
+            <ProtocolTab {...b} />
+          </Tabs.Panel>
+          {!isSS && (
+            <Tabs.Panel value="stream" pt="md">
+              <StreamTab {...b} net={net} />
+            </Tabs.Panel>
+          )}
+          {!isSS && (
+            <Tabs.Panel value="security" pt="md">
+              <SecurityTab {...b} sec={sec} net={net} />
+            </Tabs.Panel>
+          )}
+          <Tabs.Panel value="sniffing" pt="md">
+            <Stack>
+              <SwitchF {...b} path="sniffing.enabled" label={t('تشخیص مقصد (sniffing)', 'Sniffing')} help={t('دامنه‌ی مقصد را از ترافیک می‌خواند تا قانون‌های دامنه و مسدود کردن تورنت کار کنند', 'Reads the destination domain so domain rules and BitTorrent blocking work')} />
+              <MultiF {...b} path="sniffing.destOverride" label="destOverride" data={['http', 'tls', 'quic', 'fakedns']} />
+              <SimpleGrid cols={{ base: 1, sm: 2 }}>
+                <SwitchF {...b} path="sniffing.routeOnly" label={t('فقط برای مسیریابی (routeOnly)', 'Route only')} help={t('مقصد واقعی عوض نمی‌شود؛ پیشنهادی', 'The real destination is kept; recommended')} />
+                <SwitchF {...b} path="sniffing.metadataOnly" label="metadataOnly" />
+              </SimpleGrid>
+              <TagsF {...b} path="sniffing.domainsExcluded" label={t('دامنه‌های مستثنا', 'Excluded domains')} placeholder="courier.push.apple.com" />
+            </Stack>
+          </Tabs.Panel>
+          <Tabs.Panel value="json" pt="md">
+            <Textarea className="code-area" autosize minRows={16} maxRows={28} spellCheck={false} value={text} onChange={(e) => setText(e.currentTarget.value)} error={textErr || undefined} />
+            <Text size="xs" c="dimmed" mt="xs">
+              {t('کلید _asp تنظیمات لینک کاربر است و به Xray نمی‌رود.', 'The _asp key holds client settings for links; it does not reach Xray.')}
+            </Text>
+          </Tabs.Panel>
+        </Tabs>
+
+        <Group justify="flex-end" pt="xs" style={{ position: mobile ? 'sticky' : undefined, bottom: 0, background: 'var(--asp-surface-strong)' }}>
+          <Button variant="default" onClick={onClose}>
+            {t('انصراف', 'Cancel')}
+          </Button>
+          <Button
+            variant="gradient"
+            onClick={() => {
+              if (tab === 'json') {
+                try {
+                  onSave(JSON.parse(text));
+                } catch (e) {
+                  setTextErr((e as Error).message);
+                }
+              } else onSave(raw);
+            }}
+          >
+            {t('تأیید', 'Done')}
+          </Button>
+        </Group>
+      </Stack>
+    </Modal>
+  );
+}
+
+type TabProps = { value: Json; onChange: (v: Json) => void };
+
+function Section({ title, children, extra }: { title: string; children: React.ReactNode; extra?: React.ReactNode }) {
+  return (
+    <Card p="md" style={{ background: 'var(--asp-muted-bg)' }}>
+      <Group justify="space-between" mb="sm">
+        <Text fw={700} size="sm">
+          {title}
+        </Text>
+        {extra}
+      </Group>
+      <Stack gap="sm">{children}</Stack>
+    </Card>
+  );
+}
+
+function BasicsTab(b: TabProps) {
+  const { t } = useI18n();
+  const raw = b.value;
+  const changeProtocol = (p: string) => {
+    let next: Json = { ...raw, protocol: p, settings: p === 'vless' ? { decryption: 'none' } : p === 'shadowsocks' ? { method: SS2022[0], password: ssKey(SS2022[0]), network: 'tcp,udp' } : {} };
+    if (p === 'shadowsocks') next = removePath(next, 'streamSettings');
+    b.onChange(next);
+  };
+  return (
+    <Stack>
+      <SimpleGrid cols={{ base: 1, sm: 2 }}>
+        <TextF {...b} path="tag" label={t('نام (tag)', 'Tag')} help={t('شناسه‌ی یکتا؛ در لینک کاربرها و مسیریابی استفاده می‌شود', 'A unique id, used in user links and routing')} />
+        <Select
+          label={t('پروتکل', 'Protocol')}
+          value={raw.protocol}
+          allowDeselect={false}
+          onChange={(v) => v && MANAGED.includes(v) && changeProtocol(v)}
+          data={[
+            { group: 'Xray', items: [{ value: 'vless', label: 'VLESS' }, { value: 'vmess', label: 'VMess' }, { value: 'trojan', label: 'Trojan' }, { value: 'shadowsocks', label: 'Shadowsocks' }] },
+            { group: t('مرحله‌ی بعد', 'Coming next'), items: [{ value: 'wireguard', label: 'WireGuard', disabled: true }, { value: 'amneziawg', label: 'AmneziaWG', disabled: true }, { value: 'openvpn', label: 'OpenVPN', disabled: true }, { value: 'hysteria', label: 'Hysteria2', disabled: true }] },
+          ]}
+        />
+        <NumF {...b} path="port" label={t('پورت', 'Port')} min={1} max={65535} />
+        <TextF {...b} path="listen" label={t('آدرس گوش دادن', 'Listen address')} placeholder="0.0.0.0" help={t('خالی یعنی همه‌ی آدرس‌ها', 'Empty means every address')} />
+      </SimpleGrid>
+      <Text size="xs" c="dimmed">
+        {t('کاربرها خودکار به این اینباند اضافه می‌شوند؛ کاربری را دستی اینجا نمی‌نویسی. دسترسی هر کاربر با «گروه‌ها» تعیین می‌شود.', 'Users are added automatically; you never list them here. Groups decide who can use it.')}
+      </Text>
+    </Stack>
+  );
+}
+
+function ProtocolTab(b: TabProps) {
+  const i = useI18n();
+  const { t } = i;
+  const raw = b.value;
+  const p = raw.protocol;
+  const [busy, setBusy] = useState('');
+  const genEnc = async (kind: 'x25519' | 'mlkem768') => {
+    setBusy(kind);
+    try {
+      const k = await post<Record<string, { decryption: string; encryption: string }>>('/tools/vless-encryption');
+      b.onChange(setPath(setPath(raw, 'settings.decryption', k[kind].decryption), '_asp.encryption', k[kind].encryption));
+    } catch (e) {
+      notifyError(e, i);
+    } finally {
+      setBusy('');
+    }
+  };
+  const fallbacks: Json[] = getPath(raw, 'settings.fallbacks') ?? [];
+  const setFallbacks = (f: Json[]) => b.onChange(setPath(raw, 'settings.fallbacks', f));
+
+  if (p === 'shadowsocks') {
+    const method = getPath(raw, 'settings.method') ?? SS2022[0];
+    return (
+      <Stack>
+        <SimpleGrid cols={{ base: 1, sm: 2 }}>
+          <Select label={t('رمزنگاری', 'Cipher')} data={SS_METHODS} value={method} allowDeselect={false} onChange={(v) => v && b.onChange(setPath(setPath(raw, 'settings.method', v), 'settings.password', SS2022.includes(v) ? ssKey(v) : undefined))} />
+          <SelectF {...b} path="settings.network" label={t('شبکه', 'Network')} data={['tcp,udp', 'tcp', 'udp']} />
+        </SimpleGrid>
+        {SS2022.includes(method) && (
+          <TextF
+            {...b}
+            path="settings.password"
+            label={t('کلید سرور', 'Server key')}
+            mono
+            rightSectionWidth={40}
+            rightSection={
+              <Button size="compact-xs" variant="subtle" px={4} onClick={() => b.onChange(setPath(raw, 'settings.password', ssKey(method)))} aria-label="generate">
+                <IconRefresh size={15} />
+              </Button>
+            }
+          />
+        )}
+        <Text size="xs" c="dimmed">
+          {t('در Shadowsocks 2022 هر کاربر کلید خودش را دارد و لینکش «کلید سرور:کلید کاربر» است.', 'With Shadowsocks 2022 every user has a key; links carry “server key:user key”.')}
+        </Text>
+      </Stack>
+    );
+  }
+
+  return (
+    <Stack>
+      {p === 'vless' && (
+        <Section
+          title={t('VLESS Encryption', 'VLESS Encryption')}
+          extra={
+            <Group gap={6}>
+              <Button size="compact-xs" variant="light" leftSection={<IconWand size={13} />} loading={busy === 'x25519'} onClick={() => genEnc('x25519')}>
+                X25519
+              </Button>
+              <Button size="compact-xs" variant="light" leftSection={<IconWand size={13} />} loading={busy === 'mlkem768'} onClick={() => genEnc('mlkem768')}>
+                ML-KEM-768
+              </Button>
+              <Button size="compact-xs" variant="subtle" color="red" onClick={() => b.onChange(removePath(setPath(raw, 'settings.decryption', 'none'), '_asp.encryption'))}>
+                {t('خاموش', 'Off')}
+              </Button>
+            </Group>
+          }
+        >
+          <TextF {...b} path="settings.decryption" label="decryption" mono help={t('سمت سرور؛ none یعنی خاموش', 'Server side; none means off')} />
+          <TextF {...b} path="_asp.encryption" label="encryption" mono help={t('سمت کاربر؛ در لینک کاربرها قرار می‌گیرد', 'Client side; goes into user links')} />
+          <Text size="xs" c="dimmed">
+            {t('رمزنگاری پساکوانتومی خود VLESS؛ بدون TLS هم امن است. کلیدها با ابزار خود Xray ساخته می‌شوند. کلاینت باید Xray جدید داشته باشد.', 'VLESS’s own post-quantum encryption; safe even without TLS. Keys come from Xray’s own generator. Clients need a recent Xray.')}
+          </Text>
+        </Section>
+      )}
+      {p === 'vless' && (
+        <SelectF
+          {...b}
+          path="settings.flow"
+          label="Flow"
+          clearable
+          placeholder={t('خودکار (Vision برای RAW + TLS/REALITY)', 'Automatic (Vision for RAW + TLS/REALITY)')}
+          data={[{ value: 'none', label: t('خاموش', 'Off') }, { value: 'xtls-rprx-vision', label: 'xtls-rprx-vision' }]}
+        />
+      )}
+      {(p === 'vless' || p === 'trojan') && (
+        <Section
+          title={t('Fallback ها', 'Fallbacks')}
+          extra={
+            <Button size="compact-xs" variant="light" leftSection={<IconPlus size={13} />} onClick={() => setFallbacks([...fallbacks, { dest: 80 }])}>
+              {t('افزودن', 'Add')}
+            </Button>
+          }
+        >
+          <Text size="xs" c="dimmed">
+            {t('اتصال‌هایی که کاربر نیستند به این مقصدها فرستاده می‌شوند (مثلاً یک وب‌سایت). فقط با RAW و TLS یا REALITY.', 'Connections that are not users go to these destinations (such as a website). RAW with TLS or REALITY only.')}
+          </Text>
+          {fallbacks.map((f, k) => {
+            const fb = { value: f, onChange: (v: Json) => setFallbacks(fallbacks.map((x, n) => (n === k ? v : x))) };
+            return (
+              <Group key={k} align="flex-end" gap="xs" wrap="wrap">
+                <TextF {...fb} path="name" label="SNI (name)" />
+                <TextF {...fb} path="alpn" label="ALPN" />
+                <TextF {...fb} path="path" label={t('مسیر', 'Path')} />
+                <TextF {...fb} path="dest" label={t('مقصد', 'Dest')} placeholder="80" />
+                <NumF {...fb} path="xver" label="xver" min={0} max={2} />
+                <Button variant="subtle" color="red" px={6} onClick={() => setFallbacks(fallbacks.filter((_, n) => n !== k))} aria-label="remove">
+                  <IconTrash size={16} />
+                </Button>
+              </Group>
+            );
+          })}
+        </Section>
+      )}
+      {p === 'vmess' && (
+        <Text size="sm" c="dimmed">
+          {t('VMess تنظیم دیگری ندارد؛ رمزنگاری AEAD خودکار است.', 'VMess needs nothing else; AEAD is automatic.')}
+        </Text>
+      )}
+    </Stack>
+  );
+}
+
+function StreamTab({ net, ...b }: TabProps & { net: string }) {
+  const { t } = useI18n();
+  const raw = b.value;
+  const changeNet = (n: string) => {
+    let next = raw;
+    for (const k of Object.values(TRANSPORT_KEYS)) next = removePath(next, `streamSettings.${k}`);
+    next = setPath(next, 'streamSettings.network', n);
+    if (n === 'ws' || n === 'httpupgrade') next = setPath(next, `streamSettings.${TRANSPORT_KEYS[n]}.path`, randPath());
+    if (n === 'xhttp') next = setPath(setPath(next, 'streamSettings.xhttpSettings.path', randPath()), 'streamSettings.xhttpSettings.mode', 'auto');
+    if (n === 'grpc') next = setPath(next, 'streamSettings.grpcSettings.serviceName', hex(4));
+    if (security(next) === 'reality' && !['raw', 'grpc', 'xhttp'].includes(n)) next = setPath(next, 'streamSettings.security', 'none');
+    b.onChange(next);
+  };
+  const k = TRANSPORT_KEYS[net] ?? 'rawSettings';
+  return (
+    <Stack>
+      <ScrollArea type="never">
+        <SegmentedControl
+          value={net}
+          onChange={changeNet}
+          data={TRANSPORTS.map((x) => ({ value: x, label: { raw: 'RAW (TCP)', xhttp: 'XHTTP', ws: 'WebSocket', grpc: 'gRPC', httpupgrade: 'HTTPUpgrade', kcp: 'mKCP' }[x]! }))}
+        />
+      </ScrollArea>
+      {net === 'raw' && (
+        <Section title={t('هدر HTTP (مبهم‌سازی)', 'HTTP header (obfuscation)')}>
+          <Select
+            label={t('نوع هدر', 'Header type')}
+            data={[{ value: 'none', label: t('ندارد', 'None') }, { value: 'http', label: 'HTTP' }]}
+            value={getPath(raw, 'streamSettings.rawSettings.header.type') ?? 'none'}
+            allowDeselect={false}
+            onChange={(v) => b.onChange(v === 'http' ? setPath(raw, 'streamSettings.rawSettings.header', { type: 'http', request: { path: ['/'], headers: { Host: ['www.example.com'] } } }) : removePath(raw, 'streamSettings.rawSettings'))}
+          />
+          {getPath(raw, 'streamSettings.rawSettings.header.type') === 'http' && (
+            <SimpleGrid cols={{ base: 1, sm: 2 }}>
+              <TagsF {...b} path="streamSettings.rawSettings.header.request.path" label={t('مسیرها', 'Paths')} />
+              <TagsF {...b} path="streamSettings.rawSettings.header.request.headers.Host" label="Host" />
+            </SimpleGrid>
+          )}
+        </Section>
+      )}
+      {['ws', 'httpupgrade', 'xhttp'].includes(net) && (
+        <SimpleGrid cols={{ base: 1, sm: 2 }}>
+          <TextF {...b} path={`streamSettings.${k}.path`} label={t('مسیر', 'Path')} />
+          <TextF {...b} path={`streamSettings.${k}.host`} label="Host" help={t('اختیاری؛ برای CDN', 'Optional; for a CDN')} />
+          {net === 'xhttp' && <SelectF {...b} path="streamSettings.xhttpSettings.mode" label={t('حالت', 'Mode')} data={['auto', 'packet-up', 'stream-up', 'stream-one']} />}
+          {net === 'ws' && <NumF {...b} path="streamSettings.wsSettings.heartbeatPeriod" label="heartbeatPeriod" suffix=" s" min={0} />}
+        </SimpleGrid>
+      )}
+      {net === 'xhttp' && (
+        <Section title={t('XHTTP پیشرفته', 'XHTTP advanced')}>
+          <SimpleGrid cols={{ base: 1, sm: 2 }}>
+            <TextF {...b} path="streamSettings.xhttpSettings.extra.xPaddingBytes" label="xPaddingBytes" placeholder="100-1000" />
+            <NumF {...b} path="streamSettings.xhttpSettings.extra.scMaxBufferedPosts" label="scMaxBufferedPosts" min={1} />
+            <TextF {...b} path="streamSettings.xhttpSettings.extra.scMaxEachPostBytes" label="scMaxEachPostBytes" placeholder="1000000" />
+            <TextF {...b} path="streamSettings.xhttpSettings.extra.scStreamUpServerSecs" label="scStreamUpServerSecs" placeholder="20-80" />
+          </SimpleGrid>
+          <SwitchF {...b} path="streamSettings.xhttpSettings.extra.noSSEHeader" label="noSSEHeader" />
+        </Section>
+      )}
+      {net === 'grpc' && (
+        <SimpleGrid cols={{ base: 1, sm: 2 }}>
+          <TextF {...b} path="streamSettings.grpcSettings.serviceName" label={t('نام سرویس', 'Service name')} />
+          <TextF {...b} path="streamSettings.grpcSettings.authority" label="authority" />
+          <SwitchF {...b} path="streamSettings.grpcSettings.multiMode" label="multiMode" />
+        </SimpleGrid>
+      )}
+      {net === 'kcp' && (
+        <SimpleGrid cols={{ base: 1, sm: 3 }}>
+          <NumF {...b} path="streamSettings.kcpSettings.mtu" label="MTU" placeholder="1350" />
+          <NumF {...b} path="streamSettings.kcpSettings.tti" label="TTI" placeholder="50" />
+          <NumF {...b} path="streamSettings.kcpSettings.uplinkCapacity" label="uplink (MB/s)" placeholder="5" />
+          <NumF {...b} path="streamSettings.kcpSettings.downlinkCapacity" label="downlink (MB/s)" placeholder="20" />
+          <SwitchF {...b} path="streamSettings.kcpSettings.congestion" label="congestion" />
+        </SimpleGrid>
+      )}
+
+      <Section title={t('سوکت (sockopt)', 'Socket (sockopt)')}>
+        <SimpleGrid cols={{ base: 1, sm: 2 }}>
+          <SwitchF {...b} path="streamSettings.sockopt.acceptProxyProtocol" label="Proxy Protocol" help={t('وقتی پشت HAProxy یا Nginx با PROXY protocol است', 'When behind HAProxy or Nginx using the PROXY protocol')} />
+          <SwitchF {...b} path="streamSettings.sockopt.tcpFastOpen" label="TCP Fast Open" />
+          <SwitchF {...b} path="streamSettings.sockopt.tcpMptcp" label="Multipath TCP" />
+          <SwitchF {...b} path="streamSettings.sockopt.V6Only" label="IPv6 only" />
+          <SelectF {...b} path="streamSettings.sockopt.tcpcongestion" label={t('کنترل ازدحام', 'Congestion control')} data={['bbr', 'cubic', 'reno']} clearable />
+          <NumF {...b} path="streamSettings.sockopt.tcpKeepAliveIdle" label="keepAliveIdle" suffix=" s" min={0} />
+          <NumF {...b} path="streamSettings.sockopt.mark" label="SO_MARK" min={0} />
+          <TextF {...b} path="streamSettings.sockopt.interface" label={t('کارت شبکه', 'Interface')} placeholder="eth0" />
+        </SimpleGrid>
+      </Section>
+    </Stack>
+  );
+}
+
+function SecurityTab({ sec, net, ...b }: TabProps & { sec: string; net: string }) {
+  const i = useI18n();
+  const { t } = i;
+  const raw = b.value;
+  const [busy, setBusy] = useState('');
+  const [pub, setPub] = useState('');
+  const priv = getPath(raw, 'streamSettings.realitySettings.privateKey');
+  useEffect(() => {
+    if (sec !== 'reality' || !priv) return setPub('');
+    post<{ publicKey: string }>('/tools/reality-public-key', { privateKey: priv }).then((r) => setPub(r.publicKey)).catch(() => setPub(''));
+  }, [priv, sec]);
+
+  const run = async (name: string, fn: () => Promise<void>) => {
+    setBusy(name);
+    try {
+      await fn();
+    } catch (e) {
+      notifyError(e, i);
+    } finally {
+      setBusy('');
+    }
+  };
+  const setSec = async (s: string) => {
+    let next = removePath(removePath(raw, 'streamSettings.tlsSettings'), 'streamSettings.realitySettings');
+    next = setPath(next, 'streamSettings.security', s);
+    if (s === 'tls') next = setPath(next, 'streamSettings.tlsSettings', { alpn: ['h2', 'http/1.1'], certificates: [{}] });
+    if (s === 'reality') {
+      if (!['raw', 'grpc', 'xhttp'].includes(net)) next = setPath(next, 'streamSettings.network', 'raw');
+      const k = await realityKeys();
+      next = setPath(next, 'streamSettings.realitySettings', { target: 'www.speedtest.net:443', serverNames: ['www.speedtest.net'], privateKey: k.privateKey, shortIds: ['', hex(8)] });
+    }
+    b.onChange(next);
+  };
+  const certs: Json[] = getPath(raw, 'streamSettings.tlsSettings.certificates') ?? [];
+  const setCerts = (c: Json[]) => b.onChange(setPath(raw, 'streamSettings.tlsSettings.certificates', c));
+
+  return (
+    <Stack>
+      <SegmentedControl
+        value={sec}
+        onChange={(v) => run('sec', () => setSec(v))}
+        data={[
+          { value: 'none', label: t('هیچ', 'None') },
+          { value: 'tls', label: 'TLS' },
+          { value: 'reality', label: 'REALITY', disabled: !['raw', 'grpc', 'xhttp'].includes(net) && sec !== 'reality' },
+        ]}
+      />
+
+      {sec === 'tls' && (
+        <>
+          <Section title={t('TLS', 'TLS')}>
+            <SimpleGrid cols={{ base: 1, sm: 2 }}>
+              <TextF {...b} path="streamSettings.tlsSettings.serverName" label="SNI" placeholder="vpn.example.com" />
+              <TagsF {...b} path="streamSettings.tlsSettings.alpn" label="ALPN" data={['h3', 'h2', 'http/1.1']} />
+              <SelectF {...b} path="streamSettings.tlsSettings.minVersion" label={t('حداقل نسخه', 'Min version')} data={['1.0', '1.1', '1.2', '1.3']} clearable />
+              <SelectF {...b} path="streamSettings.tlsSettings.maxVersion" label={t('حداکثر نسخه', 'Max version')} data={['1.0', '1.1', '1.2', '1.3']} clearable />
+              <TextF {...b} path="streamSettings.tlsSettings.cipherSuites" label="Cipher suites" placeholder={t('خودکار', 'Auto')} help={t('با : جدا کنید', 'Separate with :')} />
+              <TagsF {...b} path="streamSettings.tlsSettings.curvePreferences" label="Curve preferences" data={['X25519MLKEM768', 'X25519', 'CurveP256', 'CurveP384']} />
+            </SimpleGrid>
+            <SimpleGrid cols={{ base: 1, sm: 3 }}>
+              <SwitchF {...b} path="streamSettings.tlsSettings.rejectUnknownSni" label="Reject unknown SNI" />
+              <SwitchF {...b} path="streamSettings.tlsSettings.disableSystemRoot" label="Disable system root" />
+              <SwitchF {...b} path="streamSettings.tlsSettings.enableSessionResumption" label="Session resumption" />
+            </SimpleGrid>
+          </Section>
+
+          <Section
+            title={t('گواهی‌ها', 'Certificates')}
+            extra={
+              <Button size="compact-xs" variant="light" leftSection={<IconPlus size={13} />} onClick={() => setCerts([...certs, {}])}>
+                {t('افزودن', 'Add')}
+              </Button>
+            }
+          >
+            {certs.map((c, k) => (
+              <CertEditor key={k} index={k} value={c} onChange={(v) => setCerts(certs.map((x, n) => (n === k ? v : x)))} onRemove={() => setCerts(certs.filter((_, n) => n !== k))} />
+            ))}
+          </Section>
+
+          <Section
+            title="ECH (Encrypted Client Hello)"
+            extra={
+              <Button
+                size="compact-xs"
+                variant="light"
+                leftSection={<IconWand size={13} />}
+                loading={busy === 'ech'}
+                onClick={() =>
+                  run('ech', async () => {
+                    const r = await post<{ configList: string; serverKeys: string }>('/tools/ech', { serverName: getPath(raw, 'streamSettings.tlsSettings.serverName') || 'cloudflare-ech.com' });
+                    b.onChange(setPath(setPath(raw, 'streamSettings.tlsSettings.echServerKeys', r.serverKeys), '_asp.echConfigList', r.configList));
+                  })
+                }
+              >
+                {t('ساخت کلید ECH', 'New ECH keys')}
+              </Button>
+            }
+          >
+            <TextF {...b} path="streamSettings.tlsSettings.echServerKeys" label="echServerKeys" mono help={t('سمت سرور', 'Server side')} />
+            <TextF {...b} path="_asp.echConfigList" label="echConfigList" mono help={t('در لینک کاربرها می‌رود. پشت کلودفلر به‌جای این، شکل پویا را بنویس: دامنه+آدرس DoH', 'Goes into user links. Behind Cloudflare use the dynamic form instead: domain+DoH URL')} placeholder="cloudflare-ech.com+https://1.1.1.1/dns-query" />
+            <Text size="xs" c="dimmed">
+              {t('کلید ساخته‌شده اینجا فقط برای اتصال مستقیم به سرور کار می‌کند؛ پشت CDN کلودفلر از شکل پویا استفاده کن.', 'Keys made here only work for direct connections; behind Cloudflare use the dynamic form.')}
+            </Text>
+          </Section>
+
+          <ClientHints {...b} tls />
+        </>
+      )}
+
+      {sec === 'reality' && (
+        <>
+          <Section title="REALITY">
+            <SimpleGrid cols={{ base: 1, sm: 2 }}>
+              <TextF {...b} path="streamSettings.realitySettings.target" label={t('مقصد (target)', 'Target')} placeholder="www.speedtest.net:443" help={t('سایتی که REALITY ظاهرش را قرض می‌گیرد؛ باید TLS 1.3 و H2 داشته باشد', 'The site REALITY borrows; it must support TLS 1.3 and H2')} />
+              <TagsF {...b} path="streamSettings.realitySettings.serverNames" label="SNI (serverNames)" />
+            </SimpleGrid>
+            <TextF
+              {...b}
+              path="streamSettings.realitySettings.privateKey"
+              label={t('کلید خصوصی', 'Private key')}
+              mono
+              rightSectionWidth={96}
+              rightSection={
+                <Button size="compact-xs" variant="light" leftSection={<IconKey size={13} />} loading={busy === 'x25519'} onClick={() => run('x25519', async () => { const k = await realityKeys(); b.onChange(setPath(raw, 'streamSettings.realitySettings.privateKey', k.privateKey)); })}>
+                  {t('ساخت', 'New')}
+                </Button>
+              }
+            />
+            {pub && (
+              <Text size="xs" c="dimmed">
+                {t('کلید عمومی (در لینک کاربرها): ', 'Public key (in user links): ')}
+                <Code className="ltr">{pub}</Code>
+              </Text>
+            )}
+            <Group align="flex-end" gap="xs" wrap="nowrap">
+              <Box style={{ flex: 1 }}>
+                <TagsF {...b} path="streamSettings.realitySettings.shortIds" label="Short IDs" mono help={t('یک مقدار خالی یعنی اتصال بدون Short ID هم مجاز است', 'An empty value allows connecting without one')} />
+              </Box>
+              <Button variant="light" leftSection={<IconWand size={14} />} onClick={() => b.onChange(setPath(raw, 'streamSettings.realitySettings.shortIds', [...(getPath(raw, 'streamSettings.realitySettings.shortIds') ?? []), hex(8)]))}>
+                {t('ساخت', 'New')}
+              </Button>
+            </Group>
+            <SimpleGrid cols={{ base: 1, sm: 3 }}>
+              <NumF {...b} path="streamSettings.realitySettings.xver" label="xver" min={0} max={2} />
+              <NumF {...b} path="streamSettings.realitySettings.maxTimeDiff" label="maxTimeDiff (ms)" min={0} />
+              <TextF {...b} path="streamSettings.realitySettings.minClientVer" label="minClientVer" placeholder="25.1.1" />
+            </SimpleGrid>
+          </Section>
+          <Section
+            title={t('ML-DSA-65 (پساکوانتومی، آزمایشی)', 'ML-DSA-65 (post-quantum, experimental)')}
+            extra={
+              <Button
+                size="compact-xs"
+                variant="light"
+                leftSection={<IconWand size={13} />}
+                loading={busy === 'mldsa'}
+                onClick={() =>
+                  run('mldsa', async () => {
+                    const r = await post<{ seed: string; verify: string }>('/tools/mldsa65');
+                    b.onChange(setPath(setPath(raw, 'streamSettings.realitySettings.mldsa65Seed', r.seed), '_asp.mldsa65Verify', r.verify));
+                  })
+                }
+              >
+                {t('ساخت', 'New')}
+              </Button>
+            }
+          >
+            <TextF {...b} path="streamSettings.realitySettings.mldsa65Seed" label="mldsa65Seed" mono />
+            <Text size="xs" c="dimmed">
+              {t('کلید تأیید خودکار در لینک کاربرها می‌رود. سایت مقصد باید زنجیره‌ی گواهی بلندی داشته باشد؛ قبل از استفاده‌ی عمومی امتحانش کن.', 'The verify key goes into user links automatically. The target site needs a long certificate chain; try it before wide use.')}
+            </Text>
+          </Section>
+          <ClientHints {...b} />
+        </>
+      )}
+      {sec === 'none' && (
+        <Text size="sm" c="dimmed">
+          {t('بدون TLS؛ برای پشت CDN با TLS خود CDN، یا با VLESS Encryption.', 'No TLS; for use behind a CDN that adds TLS, or with VLESS Encryption.')}
+        </Text>
+      )}
+    </Stack>
+  );
+}
+
+function CertEditor({ index, value, onChange, onRemove }: { index: number; value: Json; onChange: (v: Json) => void; onRemove: () => void }) {
+  const { t } = useI18n();
+  const b = { value, onChange };
+  const mode = value.certificateFile !== undefined || value.keyFile !== undefined ? 'path' : 'content';
+  return (
+    <Box p="sm" style={{ border: '1px solid var(--asp-border)', borderRadius: 12 }}>
+      <Group justify="space-between" mb="xs">
+        <Text size="sm" fw={700}>
+          {t(`گواهی ${index + 1}`, `Certificate ${index + 1}`)}
+        </Text>
+        <Group gap="xs">
+          <SegmentedControl
+            size="xs"
+            value={mode}
+            onChange={(m) => onChange(m === 'path' ? { ...removePath(removePath(value, 'certificate'), 'key'), certificateFile: '', keyFile: '' } : removePath(removePath(value, 'certificateFile'), 'keyFile'))}
+            data={[
+              { value: 'content', label: t('متن فایل', 'File content') },
+              { value: 'path', label: t('مسیر روی نود', 'Path on node') },
+            ]}
+          />
+          <Button size="compact-xs" variant="subtle" color="red" onClick={onRemove} aria-label="remove">
+            <IconTrash size={14} />
+          </Button>
+        </Group>
+      </Group>
+      <Stack gap="sm">
+        {mode === 'path' ? (
+          <SimpleGrid cols={{ base: 1, sm: 2 }}>
+            <TextF {...b} path="certificateFile" label={t('مسیر گواهی', 'Certificate path')} placeholder="/etc/letsencrypt/live/DOMAIN/fullchain.pem" mono />
+            <TextF {...b} path="keyFile" label={t('مسیر کلید', 'Key path')} placeholder="/etc/letsencrypt/live/DOMAIN/privkey.pem" mono />
+          </SimpleGrid>
+        ) : (
+          <SimpleGrid cols={{ base: 1, sm: 2 }}>
+            <AreaF {...b} path="certificate" lines label={t('گواهی (fullchain.pem)', 'Certificate (fullchain.pem)')} placeholder="-----BEGIN CERTIFICATE-----" />
+            <AreaF {...b} path="key" lines label={t('کلید خصوصی (privkey.pem)', 'Private key (privkey.pem)')} placeholder="-----BEGIN PRIVATE KEY-----" />
+          </SimpleGrid>
+        )}
+        <SimpleGrid cols={{ base: 1, sm: 3 }}>
+          <NumF {...b} path="ocspStapling" label="OCSP stapling" suffix=" s" min={0} />
+          <SelectF {...b} path="usage" label="usage" data={['encipherment', 'verify', 'issue']} clearable />
+          <SwitchF {...b} path="oneTimeLoading" label="One-time loading" />
+        </SimpleGrid>
+      </Stack>
+    </Box>
+  );
+}
+
+/** ClientHints are settings that go into user links, not to Xray. */
+function ClientHints({ tls, ...b }: TabProps & { tls?: boolean }) {
+  const { t } = useI18n();
+  return (
+    <Section title={t('تنظیمات لینک کاربر', 'User link settings')}>
+      <Text size="xs" c="dimmed" mt={-6}>
+        {t('این‌ها در لینک و اشتراک کاربرها قرار می‌گیرند؛ روی سرور اثری ندارند.', 'These go into users’ links and subscriptions; they do not change the server.')}
+      </Text>
+      <SimpleGrid cols={{ base: 1, sm: 2 }}>
+        <SelectF {...b} path="_asp.fingerprint" label="uTLS fingerprint" data={FINGERPRINTS} placeholder="chrome" clearable />
+        {tls ? <TextF {...b} path="_asp.sni" label={t('SNI در لینک', 'SNI in links')} help={t('اگر با SNI سرور فرق دارد', 'When it differs from the server SNI')} /> : <TextF {...b} path="_asp.spiderX" label="spiderX" placeholder="/" />}
+        {tls && <TextF {...b} path="_asp.pinnedPeerCertSha256" label="Pinned peer cert SHA-256" mono help={t('هش گواهی سرور برای پین کردن', 'Server certificate hash to pin')} />}
+        {tls && <TextF {...b} path="_asp.verifyPeerCertByName" label="Verify peer cert by name" placeholder="example.com" />}
+      </SimpleGrid>
+      {tls && <SwitchF {...b} path="_asp.allowInsecure" label={t('گواهی نامعتبر مجاز (فقط sing-box)', 'Allow insecure (sing-box only)')} />}
+    </Section>
+  );
+}
+

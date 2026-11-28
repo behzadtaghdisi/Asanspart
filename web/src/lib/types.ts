@@ -194,6 +194,8 @@ export interface Node {
   onlineUsers: number;
   createdAt: string;
   system?: SysInfo;
+  managed: boolean;
+  stopped: boolean;
 }
 
 export interface Host {
@@ -298,6 +300,7 @@ export interface SubSettings {
   pageNote: string;
   pageLang: 'fa' | 'en';
   remarkPrefix: string;
+  remarkTemplate: string;
 }
 
 export interface Dashboard {
@@ -319,4 +322,18 @@ export interface Dashboard {
   nodes?: { total: number; connected: number; disabled: number; onlineUsers: number; upBytes: number; downBytes: number };
   onlineWindowSeconds: number;
   expiringSoonDays: number;
+}
+
+export interface NodeSetup {
+  setupKey: string;
+  command: string;
+  panelIps: string[];
+}
+
+export interface TemplateVariable {
+  name: string;
+  fa: string;
+  en: string;
+  example: string;
+  perLink?: boolean;
 }

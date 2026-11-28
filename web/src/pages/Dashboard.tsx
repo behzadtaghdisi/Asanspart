@@ -1,12 +1,12 @@
-import { Anchor, Badge, Box, Card, Grid, Group, SimpleGrid, Skeleton, Stack, Text, Tooltip } from '@mantine/core';
-import { IconActivity, IconAlertTriangle, IconChartBar, IconClockHour4, IconLayoutDashboard, IconServer2, IconUsers, IconWifi } from '@tabler/icons-react';
+import { Anchor, Badge, Box, Button, Card, Grid, Group, SimpleGrid, Skeleton, Stack, Text, Tooltip } from '@mantine/core';
+import { IconActivity, IconAlertTriangle, IconChartBar, IconClockHour4, IconLayoutDashboard, IconServer2, IconUserPlus, IconUsers, IconWifi } from '@tabler/icons-react';
 import { useQuery } from '@tanstack/react-query';
 import { Link } from 'react-router';
-import { PageHeader, STATUS_COLOR, StatCard, StatusBadge, UsageBar, useStatusLabel } from '../components/ui';
+import { STATUS_COLOR, StatCard, StatusBadge, UsageBar, useStatusLabel } from '../components/ui';
 import { TrafficChart } from '../components/TrafficChart';
 import { ServerStats } from '../components/ServerStats';
 import { get } from '../lib/api';
-import { useMe } from '../lib/auth';
+import { useCan, useMe } from '../lib/auth';
 import { useI18n } from '../lib/i18n';
 import type { Dashboard as D, List, User, UserStatus } from '../lib/types';
 
@@ -14,6 +14,7 @@ export default function Dashboard() {
   const i = useI18n();
   const { t } = i;
   const me = useMe().data!;
+  const can = useCan();
   const q = useQuery({ queryKey: ['dashboard'], queryFn: () => get<D>('/dashboard'), refetchInterval: 15_000 });
   const top = useQuery({ queryKey: ['users', 'top'], queryFn: () => get<List<User>>('/users?sort=traffic&limit=6'), refetchInterval: 30_000 });
   const recent = useQuery({ queryKey: ['users', 'online'], queryFn: () => get<List<User>>('/users?sort=online&limit=6'), refetchInterval: 15_000 });
@@ -34,11 +35,40 @@ export default function Dashboard() {
 
   return (
     <>
-      <PageHeader
-        icon={<IconLayoutDashboard size={24} />}
-        title={t(`سلام ${me.account.username}`, `Hello, ${me.account.username}`)}
-        subtitle={t('خلاصه‌ی وضعیت کاربرها، ترافیک و نودها', 'Your users, traffic and nodes at a glance')}
-      />
+      <div className="hero">
+        <Group justify="space-between" align="flex-end" wrap="wrap" gap="md">
+          <div>
+            <Group gap={8} mb={6}>
+              <IconLayoutDashboard size={18} color="var(--asp-accent-text)" />
+              <Text size="sm" fw={700} c="dimmed">
+                {t(`سلام ${me.account.username}`, `Hello, ${me.account.username}`)}
+              </Text>
+            </Group>
+            <Group align="baseline" gap="sm">
+              <span className="hero-big">{d ? i.num(d.users.online) : '…'}</span>
+              <Text fw={700} size="lg">
+                {t('کاربر آنلاین', 'users online')}
+              </Text>
+            </Group>
+            <Text size="sm" c="dimmed" mt={6}>
+              {d ? t(`${i.num(d.users.active)} فعال از ${i.num(d.users.total)} · امروز ${i.bytes(today)}`, `${d.users.active} active of ${d.users.total} · ${i.bytes(today)} today`) : ' '}
+            </Text>
+          </div>
+          <Group gap="xs">
+            {can('users.create') && (
+              <Button component={Link} to="/users?new=1" variant="gradient" leftSection={<IconUserPlus size={17} />}>
+                {t('کاربر جدید', 'New user')}
+              </Button>
+            )}
+            {can('nodes.manage', 'all') && (
+              <Button component={Link} to="/nodes" variant="default" leftSection={<IconServer2 size={17} />}>
+                {t('نودها', 'Nodes')}
+              </Button>
+            )}
+          </Group>
+        </Group>
+      </div>
+      <Box h="md" />
       <SimpleGrid cols={{ base: 1, xs: 2, lg: 4 }} spacing="md">
         {!d ? (
           [0, 1, 2, 3].map((k) => <Skeleton key={k} h={112} radius="lg" />)

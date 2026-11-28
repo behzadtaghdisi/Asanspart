@@ -101,9 +101,30 @@ func LoadKey(dataDir string, port int) (nodeapi.Key, error) {
 }
 
 func writeCert(dataDir string) error {
-	priv, err := ecdsa.GenerateKey(elliptic.P256(), rand.Reader)
+	id, err := NewIdentity()
 	if err != nil {
 		return err
+	}
+	if err := os.WriteFile(filepath.Join(dataDir, keyFile), []byte(id.KeyPEM), 0o600); err != nil {
+		return err
+	}
+	return os.WriteFile(filepath.Join(dataDir, certFile), []byte(id.CertPEM), 0o644)
+}
+
+// Identity is a node's certificate, private key and secret. The node makes its
+// own with Init; the panel makes one when a node is created there first.
+type Identity struct {
+	CertPEM string `json:"cert"`
+	KeyPEM  string `json:"key"`
+	Secret  string `json:"secret"`
+}
+
+// NewIdentity returns a new self-signed certificate valid for 30 years and a
+// random secret.
+func NewIdentity() (Identity, error) {
+	priv, err := ecdsa.GenerateKey(elliptic.P256(), rand.Reader)
+	if err != nil {
+		return Identity{}, err
 	}
 	serial, _ := rand.Int(rand.Reader, new(big.Int).Lsh(big.NewInt(1), 120))
 	tmpl := &x509.Certificate{
@@ -117,16 +138,53 @@ func writeCert(dataDir string) error {
 	}
 	der, err := x509.CreateCertificate(rand.Reader, tmpl, tmpl, &priv.PublicKey, priv)
 	if err != nil {
-		return err
+		return Identity{}, err
 	}
 	keyDER, err := x509.MarshalECPrivateKey(priv)
 	if err != nil {
-		return err
+		return Identity{}, err
 	}
-	if err := os.WriteFile(filepath.Join(dataDir, keyFile), pem.EncodeToMemory(&pem.Block{Type: "EC PRIVATE KEY", Bytes: keyDER}), 0o600); err != nil {
-		return err
+	secret := make([]byte, 32)
+	if _, err := rand.Read(secret); err != nil {
+		return Identity{}, err
 	}
-	return os.WriteFile(filepath.Join(dataDir, certFile), pem.EncodeToMemory(&pem.Block{Type: "CERTIFICATE", Bytes: der}), 0o644)
+	return Identity{
+		CertPEM: string(pem.EncodeToMemory(&pem.Block{Type: "CERTIFICATE", Bytes: der})),
+		KeyPEM:  string(pem.EncodeToMemory(&pem.Block{Type: "EC PRIVATE KEY", Bytes: keyDER})),
+		Secret:  base64.RawURLEncoding.EncodeToString(secret),
+	}, nil
+}
+
+// Key returns the node key the panel stores for this identity.
+func (id Identity) Key(port int) (nodeapi.Key, error) {
+	block, _ := pem.Decode([]byte(id.CertPEM))
+	if block == nil {
+		return nodeapi.Key{}, errors.New("invalid certificate")
+	}
+	sum := sha256.Sum256(block.Bytes)
+	return nodeapi.Key{Port: port, CertSHA256: hex.EncodeToString(sum[:]), Secret: id.Secret}, nil
+}
+
+// Setup writes an identity the panel made into a data directory, replacing
+// any earlier one, and returns the node key.
+func Setup(dataDir string, s nodeapi.Setup) (nodeapi.Key, error) {
+	if _, err := tls.X509KeyPair([]byte(s.CertPEM), []byte(s.KeyPEM)); err != nil {
+		return nodeapi.Key{}, errors.New("the setup key holds an invalid certificate")
+	}
+	if err := os.MkdirAll(dataDir, 0o700); err != nil {
+		return nodeapi.Key{}, err
+	}
+	files := []struct {
+		name string
+		data string
+		mode os.FileMode
+	}{{keyFile, s.KeyPEM, 0o600}, {certFile, s.CertPEM, 0o644}, {secretFile, s.Secret, 0o600}}
+	for _, f := range files {
+		if err := os.WriteFile(filepath.Join(dataDir, f.name), []byte(f.data), f.mode); err != nil {
+			return nodeapi.Key{}, err
+		}
+	}
+	return LoadKey(dataDir, s.Port)
 }
 
 // Agent is a running node service.
@@ -151,7 +209,15 @@ type Agent struct {
 
 	assetMu    sync.Mutex
 	assetCache map[string]assetHash
+
+	// last is the state the panel last pushed; stopped is set when the panel
+	// switched the node off.
+	last    savedState
+	stopped bool
 }
+
+// stoppedHash is the state hash a switched-off node reports.
+const stoppedHash = "stopped"
 
 type savedTraffic struct {
 	Batch   uint64                   `json:"batch"`
@@ -160,8 +226,9 @@ type savedTraffic struct {
 }
 
 type savedState struct {
-	Hash  string       `json:"hash"`
-	State engine.State `json:"state"`
+	Hash    string       `json:"hash"`
+	State   engine.State `json:"state"`
+	Stopped bool         `json:"stopped,omitempty"`
 }
 
 // New loads the node's files and, if the panel pushed a state before, starts
@@ -183,14 +250,26 @@ func New(cfg Config) (*Agent, error) {
 	}
 	for _, s := range cfg.PanelIPs {
 		p, err := netip.ParsePrefix(s)
-		if err != nil {
-			addr, err := netip.ParseAddr(s)
-			if err != nil {
-				return nil, errors.New("invalid panel address " + s)
-			}
-			p = netip.PrefixFrom(addr.Unmap(), addr.Unmap().BitLen())
+		if err == nil {
+			a.allowed = append(a.allowed, p)
+			continue
 		}
-		a.allowed = append(a.allowed, p)
+		if addr, err := netip.ParseAddr(s); err == nil {
+			a.allowed = append(a.allowed, netip.PrefixFrom(addr.Unmap(), addr.Unmap().BitLen()))
+			continue
+		}
+		// A name: allow the addresses it has now. A panel behind a CDN
+		// connects from its own address, so an IP is better.
+		ips, err := net.LookupIP(s)
+		if err != nil || len(ips) == 0 {
+			return nil, errors.New("invalid panel address " + s + ": use the panel server's IP")
+		}
+		for _, ip := range ips {
+			addr, _ := netip.AddrFromSlice(ip)
+			addr = addr.Unmap()
+			a.allowed = append(a.allowed, netip.PrefixFrom(addr, addr.BitLen()))
+		}
+		cfg.Logger.Warn("panel address given as a name; using its current addresses", "name", s, "addresses", ips)
 	}
 	var st savedTraffic
 	if readJSON(filepath.Join(cfg.DataDir, trafficFile), &st) == nil {
@@ -210,7 +289,13 @@ func New(cfg Config) (*Agent, error) {
 		a.batch = uint64(binary.BigEndian.Uint32(b[:])) << 16
 	}
 	var saved savedState
-	if readJSON(filepath.Join(cfg.DataDir, stateFile), &saved) == nil && len(saved.State.Config) > 0 {
+	if readJSON(filepath.Join(cfg.DataDir, stateFile), &saved) == nil {
+		a.last, a.stopped = saved, saved.Stopped
+	}
+	if a.stopped {
+		a.stateHash = stoppedHash
+		a.log.Info("the panel switched this node off; Xray stays stopped")
+	} else if len(saved.State.Config) > 0 {
 		if _, err := a.engine.Apply(context.Background(), saved.State); err != nil {
 			a.lastError = "restoring the last state: " + err.Error()
 			a.log.Error("restore last state", "error", err)
@@ -248,6 +333,8 @@ func (a *Agent) Handler() http.Handler {
 	mux.HandleFunc("GET /v1/status", a.status)
 	mux.HandleFunc("POST /v1/apply", a.apply)
 	mux.HandleFunc("POST /v1/traffic", a.traffic)
+	mux.HandleFunc("POST /v1/stop", a.stop)
+	mux.HandleFunc("POST /v1/restart", a.restart)
 	mux.HandleFunc("PUT /v1/assets/{name}", a.putAsset)
 	mux.HandleFunc("DELETE /v1/assets/{name}", a.deleteAsset)
 	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
@@ -295,7 +382,7 @@ func (a *Agent) status(w http.ResponseWriter, r *http.Request) {
 	runtime.ReadMemStats(&mem)
 	a.mu.Lock()
 	st := nodeapi.Status{Version: buildinfo.Version, XrayVersion: engine.Version(), Running: a.engine.Running(),
-		StateHash: a.stateHash, StartedAt: a.started, LastApplyAt: a.lastApply, LastError: a.lastError,
+		StateHash: a.stateHash, StartedAt: a.started, LastApplyAt: a.lastApply, LastError: a.lastError, Stopped: a.stopped,
 		CPUs: runtime.NumCPU(), Goroutines: runtime.NumGoroutine(), MemoryBytes: mem.Sys}
 	a.mu.Unlock()
 	info := sysinfo.Default.Read()
@@ -320,14 +407,73 @@ func (a *Agent) apply(w http.ResponseWriter, r *http.Request) {
 		writeJSON(w, http.StatusUnprocessableEntity, nodeapi.Error{Error: err.Error()})
 		return
 	}
-	a.lastError, a.stateHash = "", req.Hash
-	if err := writeJSONFile(filepath.Join(a.cfg.DataDir, stateFile), savedState{Hash: req.Hash, State: req.State}); err != nil {
+	a.lastError, a.stateHash, a.stopped = "", req.Hash, false
+	a.last = savedState{Hash: req.Hash, State: req.State}
+	if err := writeJSONFile(filepath.Join(a.cfg.DataDir, stateFile), a.last); err != nil {
 		a.log.Error("save state", "error", err)
 	}
 	if res.Restarted {
 		a.log.Info("xray started", "hash", req.Hash)
 	}
 	writeJSON(w, http.StatusOK, nodeapi.ApplyResponse{Result: res, Hash: req.Hash})
+}
+
+// stop shuts Xray down and keeps it down, even across restarts, until the
+// panel pushes a state again.
+func (a *Agent) stop(w http.ResponseWriter, r *http.Request) {
+	a.mu.Lock()
+	defer a.mu.Unlock()
+	a.collect()
+	if err := a.engine.Close(); err != nil {
+		a.log.Warn("stop xray", "error", err)
+	}
+	a.engine.Invalidate()
+	a.stopped, a.stateHash = true, stoppedHash
+	a.last.Stopped = true
+	if err := writeJSONFile(filepath.Join(a.cfg.DataDir, stateFile), a.last); err != nil {
+		a.log.Error("save state", "error", err)
+	}
+	a.log.Info("stopped by the panel")
+	writeJSON(w, http.StatusOK, map[string]string{})
+}
+
+// restart restarts Xray with the current state, or the whole node service.
+func (a *Agent) restart(w http.ResponseWriter, r *http.Request) {
+	var req nodeapi.RestartRequest
+	if err := json.NewDecoder(io.LimitReader(r.Body, 1<<16)).Decode(&req); err != nil {
+		writeJSON(w, http.StatusBadRequest, nodeapi.Error{Error: "invalid body"})
+		return
+	}
+	switch req.What {
+	case "xray":
+		a.mu.Lock()
+		defer a.mu.Unlock()
+		if a.stopped || len(a.last.State.Config) == 0 {
+			writeJSON(w, http.StatusConflict, nodeapi.Error{Error: "Xray has no state to run"})
+			return
+		}
+		a.engine.Invalidate()
+		if _, err := a.engine.Apply(r.Context(), a.last.State); err != nil {
+			a.lastError = err.Error()
+			writeJSON(w, http.StatusUnprocessableEntity, nodeapi.Error{Error: err.Error()})
+			return
+		}
+		a.lastError = ""
+		a.log.Info("xray restarted by the panel")
+		writeJSON(w, http.StatusOK, map[string]string{})
+	case "service":
+		a.mu.Lock()
+		a.collect()
+		a.mu.Unlock()
+		a.log.Info("restarting the node service at the panel's request")
+		writeJSON(w, http.StatusOK, map[string]string{})
+		go func() {
+			time.Sleep(300 * time.Millisecond)
+			os.Exit(0) // systemd starts the service again (Restart=always)
+		}()
+	default:
+		writeJSON(w, http.StatusBadRequest, nodeapi.Error{Error: "restart xray or service"})
+	}
 }
 
 // collect moves the engine's new traffic into pending and saves it, so it

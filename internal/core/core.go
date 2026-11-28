@@ -36,6 +36,10 @@ type Service struct {
 	// Calendar decides when traffic-reset periods start.
 	Calendar policy.Calendar
 
+	// PanelIPs returns the addresses nodes see the panel connect from; they go
+	// into node setup keys.
+	PanelIPs func(context.Context) []string
+
 	settings settingsCache
 }
 

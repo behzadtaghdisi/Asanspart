@@ -1,7 +1,11 @@
 package api
 
 import (
+	"context"
+	"errors"
 	"github.com/behzadtaghdisi/asanspart/internal/panel/subpage"
+	"github.com/behzadtaghdisi/asanspart/internal/policy"
+	"time"
 
 	"encoding/base64"
 	"fmt"
@@ -28,6 +32,14 @@ func (s *Server) nodeRoutes() {
 	m.HandleFunc("GET /api/nodes/{id}", s.authed(s.getNode))
 	m.HandleFunc("PUT /api/nodes/{id}", s.authed(s.updateNode))
 	m.HandleFunc("DELETE /api/nodes/{id}", s.authed(s.deleteNode))
+	m.HandleFunc("GET /api/nodes/{id}/setup", s.authed(func(r *http.Request, a *core.Actor) (any, error) {
+		id, err := pathID(r)
+		if err != nil {
+			return nil, err
+		}
+		return s.svc.NodeSetup(r.Context(), a, id)
+	}))
+	m.HandleFunc("POST /api/nodes/{id}/actions/{action}", s.authed(s.nodeAction))
 
 	m.HandleFunc("GET /api/hosts", s.authed(s.listHosts))
 	m.HandleFunc("POST /api/hosts", s.authed(s.createHost))
@@ -124,7 +136,46 @@ func (s *Server) deleteNode(r *http.Request, a *core.Actor) (any, error) {
 	if err != nil {
 		return nil, err
 	}
+	if _, err := s.svc.GetNode(r.Context(), a, id); err != nil {
+		return nil, err
+	}
+	// Stop Xray on the node first, so its users are cut off; a node that
+	// cannot be reached is deleted anyway.
+	if s.opt.Nodes != nil && a.Scope(policy.NodesManage) != policy.ScopeNone {
+		ctx, cancel := context.WithTimeout(r.Context(), 8*time.Second)
+		if err := s.opt.Nodes.NodeAction(ctx, id, "stop"); err != nil {
+			s.log.Warn("stop node before delete", "node", id, "error", err)
+		}
+		cancel()
+	}
 	return nil, s.svc.DeleteNode(r.Context(), a, id)
+}
+
+func (s *Server) nodeAction(r *http.Request, a *core.Actor) (any, error) {
+	if a.Scope(policy.NodesManage) == policy.ScopeNone {
+		return nil, &core.Error{Kind: core.KindForbidden, Code: "forbidden", Message: "you may not manage nodes"}
+	}
+	id, err := pathID(r)
+	if err != nil {
+		return nil, err
+	}
+	action := r.PathValue("action")
+	switch action {
+	case "sync", "restart-xray", "restart-service":
+	default:
+		return nil, &core.Error{Kind: core.KindNotFound, Code: "not_found", Message: "unknown action"}
+	}
+	if s.opt.Nodes == nil {
+		return nil, &core.Error{Kind: core.KindInvalid, Code: "unavailable", Message: "node actions are not available"}
+	}
+	if err := s.opt.Nodes.NodeAction(r.Context(), id, action); err != nil {
+		if errors.Is(err, core.ErrNodeNotFound) {
+			return nil, err
+		}
+		return nil, &core.Error{Kind: core.KindInvalid, Code: "node_unreachable", Message: err.Error()}
+	}
+	_ = s.svc.AuditNodeAction(r.Context(), a, id, action)
+	return map[string]string{"status": "ok"}, nil
 }
 
 func (s *Server) listHosts(r *http.Request, a *core.Actor) (any, error) {
@@ -220,21 +271,26 @@ func (s *Server) subscription(w http.ResponseWriter, r *http.Request, token stri
 	if err != nil {
 		s.log.Error("subscription settings", "error", err)
 	}
-	title := set.Title
+	u := sub.User
+	// Placeholders such as {{USERNAME}} and {{DAYS_LEFT}} work in every text.
+	vars := s.svc.TemplateValues(u, s.subURL(r, token))
+	expand := func(t string) string { return core.ExpandTemplate(t, vars) }
+	title := expand(set.Title)
 	if title == "" {
 		title = s.opt.SubTitle
 	}
+	set.Announce, set.PageNote = expand(set.Announce), expand(set.PageNote)
+	set.SupportURL, set.WebPageURL = expand(set.SupportURL), expand(set.WebPageURL)
 	links := sub.Links
-	if set.RemarkPrefix != "" && sub.Blocked == "" {
+	if prefix := expand(set.RemarkPrefix); prefix != "" && sub.Blocked == "" {
 		links = make([]string, len(sub.Links))
 		for i, l := range sub.Links {
 			if h := strings.LastIndex(l, "#"); h >= 0 {
-				l = l[:h+1] + strings.ReplaceAll(url.QueryEscape(set.RemarkPrefix), "+", "%20") + l[h+1:]
+				l = l[:h+1] + strings.ReplaceAll(url.QueryEscape(prefix), "+", "%20") + l[h+1:]
 			}
 			links[i] = l
 		}
 	}
-	u := sub.User
 
 	if set.Page && subpage.WantsPage(r) {
 		err := subpage.Render(w, subpage.Data{

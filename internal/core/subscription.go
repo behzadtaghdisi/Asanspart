@@ -4,7 +4,6 @@ import (
 	"context"
 	"encoding/json"
 	"errors"
-	"fmt"
 	"net/url"
 	"strings"
 
@@ -97,6 +96,11 @@ func (s *Service) Subscription(ctx context.Context, token string) (*Subscription
 	rows.Close()
 
 	client := xrayconf.Client{ID: u.ID, UUID: u.VlessUUID, Password: u.TrojanPassword, SSKey: u.SSPassword}
+	set, err := s.SubscriptionSettings(ctx)
+	if err != nil {
+		return nil, err
+	}
+	userVars := s.TemplateValues(u, "")
 	for _, x := range inbounds {
 		hosts, err := s.hostsFor(ctx, x.id, x.in)
 		if err != nil {
@@ -112,6 +116,21 @@ func (s *Service) Subscription(ctx context.Context, token string) (*Subscription
 				continue // an inbound the panel cannot describe as a link
 			}
 			applyHost(spec, h)
+			// The name: the host's remark, or the remark template for
+			// automatic hosts, with the placeholders filled in.
+			tmpl := h.Remark
+			if h.auto {
+				tmpl = set.RemarkTemplate
+				if tmpl == "" {
+					tmpl = DefaultRemarkTemplate
+				}
+			}
+			linkVars := map[string]string{"NODE": h.nodeName, "INBOUND": x.in.Tag, "TAG": x.in.Tag, "PROTOCOL": x.in.Protocol,
+				"TRANSPORT": x.in.Network, "SECURITY": x.in.Security, "COUNTRY": h.nodeCountry, "FLAG": Flag(h.nodeCountry)}
+			spec.Remark = ExpandTemplate(tmpl, linkVars, userVars)
+			if spec.Remark == "" {
+				spec.Remark = x.in.Tag
+			}
 			if link, err := spec.ToLink(); err == nil {
 				sub.Links = append(sub.Links, link)
 			}
@@ -140,19 +159,17 @@ func (s *Service) hostsFor(ctx context.Context, inboundID int64, in xrayconf.Inb
 	if len(hosts) > 0 {
 		return hosts, nil
 	}
-	rows, err = s.DB.Query(ctx, `SELECT n.name, n.address FROM nodes n JOIN node_inbounds ni ON ni.node_id = n.id
+	rows, err = s.DB.Query(ctx, `SELECT n.name, n.address, n.country FROM nodes n JOIN node_inbounds ni ON ni.node_id = n.id
 		WHERE ni.inbound_id = $1 AND n.enabled ORDER BY n.sort_order, n.id`, inboundID)
 	if err != nil {
 		return nil, err
 	}
 	defer rows.Close()
 	for rows.Next() {
-		h := &Host{InboundID: inboundID}
-		var name string
-		if err := rows.Scan(&name, &h.Address); err != nil {
+		h := &Host{InboundID: inboundID, auto: true}
+		if err := rows.Scan(&h.nodeName, &h.Address, &h.nodeCountry); err != nil {
 			return nil, err
 		}
-		h.Remark = fmt.Sprintf("%s %s", name, in.Tag)
 		hosts = append(hosts, h)
 	}
 	return hosts, rows.Err()

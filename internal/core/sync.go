@@ -28,12 +28,19 @@ type NodeTarget struct {
 	Key        nodeapi.Key
 	Multiplier float64
 	Batch      uint64
+	// Enabled is false for a node switched off in the panel: the syncer
+	// stops its Xray.
+	Enabled bool
 }
 
-// NodeTargets returns the enabled nodes.
+// ErrNodeNotFound is returned for an action on a node that does not exist.
+var ErrNodeNotFound = errNotFound("node")
+
+// NodeTargets returns every node, switched off ones too, so the syncer can
+// keep them stopped.
 func (s *Service) NodeTargets(ctx context.Context) ([]NodeTarget, error) {
-	rows, err := s.DB.Query(ctx, `SELECT id, name, address, api_port, cert_sha256, secret, traffic_multiplier, traffic_batch
-		FROM nodes WHERE enabled ORDER BY id`)
+	rows, err := s.DB.Query(ctx, `SELECT id, name, address, api_port, cert_sha256, secret, traffic_multiplier, traffic_batch, enabled
+		FROM nodes ORDER BY id`)
 	if err != nil {
 		return nil, err
 	}
@@ -43,7 +50,7 @@ func (s *Service) NodeTargets(ctx context.Context) ([]NodeTarget, error) {
 		var t NodeTarget
 		var sealed string
 		var batch int64
-		if err := rows.Scan(&t.ID, &t.Name, &t.Address, &t.Key.Port, &t.Key.CertSHA256, &sealed, &t.Multiplier, &batch); err != nil {
+		if err := rows.Scan(&t.ID, &t.Name, &t.Address, &t.Key.Port, &t.Key.CertSHA256, &sealed, &t.Multiplier, &batch, &t.Enabled); err != nil {
 			return nil, err
 		}
 		secret, err := s.Box.Open(sealed)
@@ -210,8 +217,8 @@ func (s *Service) RecordNodeStatus(ctx context.Context, nodeID int64, st *nodeap
 		return err
 	}
 	_, err := s.DB.Exec(ctx, `UPDATE nodes SET connected = true, last_seen_at = $2, last_error = $3, xray_version = $4,
-		node_version = $5, state_hash = $6, system = $7 WHERE id = $1`, nodeID, s.now(), st.LastError, st.XrayVersion, st.Version,
-		st.StateHash, st.System)
+		node_version = $5, state_hash = $6, system = $7, stopped = $8 WHERE id = $1`, nodeID, s.now(), st.LastError, st.XrayVersion, st.Version,
+		st.StateHash, st.System, st.Stopped)
 	return err
 }
 

@@ -1,8 +1,9 @@
-import { Alert, Button, Card, Code, Grid, Group, NumberInput, SegmentedControl, Skeleton, Stack, Switch, Text, Textarea, TextInput } from '@mantine/core';
+import { Alert, Button, Card, Code, Grid, Group, NumberInput, SegmentedControl, Skeleton, Stack, Switch, Text, TextInput } from '@mantine/core';
 import { IconInfoCircle, IconLink } from '@tabler/icons-react';
 import { useQuery } from '@tanstack/react-query';
 import { useEffect, useState } from 'react';
 import { PageHeader } from '../components/ui';
+import { VarInput, VarTextarea } from '../components/TemplateVars';
 import { get, put } from '../lib/api';
 import { useMe } from '../lib/auth';
 import { fieldError } from '../lib/errors';
@@ -36,14 +37,14 @@ export default function SubSettings() {
             <Card>
               <Stack>
                 <Text fw={800}>{t('در برنامه‌ها', 'In the apps')}</Text>
-                <TextInput label={t('نام اشتراک', 'Subscription name')} description={t('برنامه‌هایی مثل Hiddify و Happ این نام را نشان می‌دهند', 'Apps such as Hiddify and Happ show this name')} value={v.title} onChange={(e) => set('title', e.currentTarget.value)} error={fe('title')} />
-                <Textarea
+                <VarInput label={t('نام اشتراک', 'Subscription name')} description={t('برنامه‌هایی مثل Hiddify و Happ این نام را نشان می‌دهند؛ مثلاً {{USERNAME}} · {{DAYS_LEFT}} روز', 'Apps such as Hiddify and Happ show this name, e.g. {{USERNAME}} · {{DAYS_LEFT}} days')} value={v.title} onChange={(x) => set('title', x)} error={fe('title')} />
+                <VarTextarea
                   label={t('اعلان', 'Announcement')}
                   description={t('در Happ بالای کانفیگ‌ها و در صفحه‌ی اشتراک نشان داده می‌شود', 'Shown above the configs in Happ and on the subscription page')}
                   autosize
                   minRows={2}
                   value={v.announce}
-                  onChange={(e) => set('announce', e.currentTarget.value)}
+                  onChange={(x) => set('announce', x)}
                   error={fe('announce')}
                 />
                 <Switch
@@ -54,8 +55,17 @@ export default function SubSettings() {
                 />
                 <Group grow align="flex-start">
                   <NumberInput label={t('به‌روزرسانی خودکار هر', 'Refresh every')} suffix={t(' ساعت', ' hours')} min={1} max={168} value={v.updateHours} onChange={(x) => set('updateHours', Number(x) || 1)} error={fe('updateHours')} />
-                  <TextInput label={t('پیشوند نام کانفیگ‌ها', 'Config name prefix')} placeholder="⚡ " value={v.remarkPrefix} onChange={(e) => set('remarkPrefix', e.currentTarget.value)} error={fe('remarkPrefix')} />
+                  <VarInput label={t('پیشوند نام کانفیگ‌ها', 'Config name prefix')} placeholder="⚡ " value={v.remarkPrefix} onChange={(x) => set('remarkPrefix', x)} error={fe('remarkPrefix')} />
                 </Group>
+                <VarInput
+                  perLink
+                  label={t('قالب نام کانفیگ‌ها', 'Config name template')}
+                  description={t('برای اینباندهایی که هاست ندارند. مثلاً {{FLAG}} {{NODE}} · {{TRAFFIC_LEFT}}', 'For inbounds without hosts, e.g. {{FLAG}} {{NODE}} · {{TRAFFIC_LEFT}}')}
+                  placeholder="{{NODE}} {{INBOUND}}"
+                  value={v.remarkTemplate}
+                  onChange={(x) => set('remarkTemplate', x)}
+                  error={fe('remarkTemplate')}
+                />
                 <Group grow align="flex-start">
                   <TextInput label={t('لینک پشتیبانی', 'Support link')} placeholder="https://t.me/your_support" value={v.supportUrl} onChange={(e) => set('supportUrl', e.currentTarget.value.trim())} classNames={{ input: 'ltr' }} error={fe('supportUrl')} />
                   <TextInput label={t('لینک وب‌سایت', 'Website link')} placeholder="https://example.com" value={v.webPageUrl} onChange={(e) => set('webPageUrl', e.currentTarget.value.trim())} classNames={{ input: 'ltr' }} error={fe('webPageUrl')} />
@@ -78,13 +88,13 @@ export default function SubSettings() {
                     <SegmentedControl value={v.pageLang} onChange={(x) => set('pageLang', x as 'fa' | 'en')} data={[{ value: 'fa', label: 'فارسی' }, { value: 'en', label: 'English' }]} />
                   </div>
                 </Group>
-                <Textarea
+                <VarTextarea
                   label={t('متن راهنما در صفحه', 'Guide text on the page')}
-                  placeholder={t('مثلاً: اگر وصل نشدید، اشتراک را در برنامه به‌روزرسانی کنید.', 'For example: if you cannot connect, refresh the subscription in your app.')}
+                  placeholder={t('مثلاً: {{USERNAME}} عزیز، {{DAYS_LEFT}} روز از اشتراکت مانده.', 'For example: dear {{USERNAME}}, {{DAYS_LEFT}} days left.')}
                   autosize
                   minRows={3}
                   value={v.pageNote}
-                  onChange={(e) => set('pageNote', e.currentTarget.value)}
+                  onChange={(x) => set('pageNote', x)}
                   error={fe('pageNote')}
                 />
                 <Group justify="flex-end">

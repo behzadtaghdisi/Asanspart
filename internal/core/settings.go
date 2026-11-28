@@ -34,11 +34,17 @@ type SubSettings struct {
 	PageLang string `json:"pageLang"`
 	// RemarkPrefix is put before every config name, such as "🇩🇪 ".
 	RemarkPrefix string `json:"remarkPrefix"`
+	// RemarkTemplate names the configs of inbounds without hosts, with
+	// placeholders such as {{FLAG}} {{NODE}} {{INBOUND}}.
+	RemarkTemplate string `json:"remarkTemplate"`
 }
+
+// DefaultRemarkTemplate names configs when no template is set.
+const DefaultRemarkTemplate = "{{NODE}} {{INBOUND}}"
 
 // DefaultSubSettings are used until the settings are saved.
 func DefaultSubSettings() SubSettings {
-	return SubSettings{UpdateHours: 12, Page: true, PageLang: "fa"}
+	return SubSettings{UpdateHours: 12, Page: true, PageLang: "fa", RemarkTemplate: DefaultRemarkTemplate}
 }
 
 const subSettingsKey = "subscription"
@@ -97,6 +103,9 @@ func (s *Service) SaveSubscriptionSettings(ctx context.Context, a *Actor, in Sub
 	}
 	if len(in.PageNote) > 4000 {
 		return in, errInvalid("pageNote", "too_long", "use at most 4000 characters")
+	}
+	if len(in.RemarkTemplate) > 200 {
+		return in, errInvalid("remarkTemplate", "too_long", "use at most 200 characters")
 	}
 	if len(in.RemarkPrefix) > 40 {
 		return in, errInvalid("remarkPrefix", "too_long", "use at most 40 characters")

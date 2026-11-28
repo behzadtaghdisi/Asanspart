@@ -128,3 +128,78 @@ body {
   background: linear-gradient(135deg, color-mix(in srgb, var(--mantine-color-brand-6) 14%, transparent), transparent 55%), var(--asp-surface) !important;
   border-color: color-mix(in srgb, var(--mantine-color-brand-5) 35%, var(--asp-border)) !important;
 }
+
+.proto-tile {
+  width: 38px; height: 38px; border-radius: 11px; flex: none; display: grid; place-items: center;
+  font-size: 12px; font-weight: 800; letter-spacing: .02em; color: var(--asp-on-accent);
+  background: linear-gradient(135deg, var(--mantine-color-brand-4), var(--mantine-color-teal-4));
+}
+
+.var-row { display: block; width: 100%; padding: 8px 12px; border-radius: 10px; border: 1px solid var(--asp-border); background: var(--asp-muted-bg); }
+.var-row:hover { border-color: color-mix(in srgb, var(--mantine-color-brand-4) 50%, transparent); }
+
+.flag-tile {
+  width: 44px; height: 44px; border-radius: 13px; display: grid; place-items: center; font-size: 26px; flex: none;
+  background: var(--asp-muted-bg); border: 1px solid var(--asp-border);
+}
+.node-card { position: relative; overflow: hidden; }
+.node-card::before {
+  content: ""; position: absolute; inset-inline-start: 0; top: 0; bottom: 0; width: 3px; background: var(--node-accent, transparent);
+}
+.node-up { --node-accent: var(--mantine-color-teal-5); }
+.node-down { --node-accent: var(--mantine-color-red-5); }
+.node-stopping { --node-accent: var(--mantine-color-orange-5); }
+.node-off { --node-accent: var(--mantine-color-gray-6); opacity: .75; }
+
+/* Colored icon tiles in the menu and the command palette. */
+.tile {
+  width: 30px; height: 30px; border-radius: 9px; display: inline-grid; place-items: center; flex: none;
+  background: var(--tile-bg); color: var(--tile-fg); transition: transform 120ms ease;
+}
+.tile-brand { --tile-bg: var(--mantine-color-brand-light); --tile-fg: var(--asp-accent-text); }
+.tile-teal { --tile-bg: var(--mantine-color-teal-light); --tile-fg: var(--mantine-color-teal-light-color); }
+.tile-cyan { --tile-bg: var(--mantine-color-cyan-light); --tile-fg: var(--mantine-color-cyan-light-color); }
+.tile-grape { --tile-bg: var(--mantine-color-grape-light); --tile-fg: var(--mantine-color-grape-light-color); }
+.tile-blue { --tile-bg: var(--mantine-color-blue-light); --tile-fg: var(--mantine-color-blue-light-color); }
+.tile-violet { --tile-bg: var(--mantine-color-violet-light); --tile-fg: var(--mantine-color-violet-light-color); }
+.tile-indigo { --tile-bg: var(--mantine-color-indigo-light); --tile-fg: var(--mantine-color-indigo-light-color); }
+.tile-orange { --tile-bg: var(--mantine-color-orange-light); --tile-fg: var(--mantine-color-orange-light-color); }
+.tile-pink { --tile-bg: var(--mantine-color-pink-light); --tile-fg: var(--mantine-color-pink-light-color); }
+.tile-red { --tile-bg: var(--mantine-color-red-light); --tile-fg: var(--mantine-color-red-light-color); }
+.tile-lime { --tile-bg: var(--mantine-color-lime-light); --tile-fg: var(--mantine-color-lime-light-color); }
+.tile-gray { --tile-bg: var(--mantine-color-gray-light); --tile-fg: var(--mantine-color-gray-light-color); }
+.nav-link { padding: 6px 10px; }
+.nav-link:hover .tile { transform: scale(1.06); }
+.nav-link.active .tile { background: var(--mantine-color-brand-4); color: var(--asp-on-accent); box-shadow: 0 6px 18px -8px rgba(193, 239, 51, .7); }
+
+.search-pill {
+  padding: 7px 12px; border-radius: 12px; border: 1px solid var(--asp-border); background: var(--asp-muted-bg); min-width: 260px;
+}
+.search-pill:hover { border-color: color-mix(in srgb, var(--mantine-color-brand-4) 40%, var(--asp-border)); }
+
+/* Bottom navigation on phones. */
+.bottom-nav {
+  position: fixed; inset-inline: 10px; bottom: 10px; z-index: 150; display: grid; grid-template-columns: repeat(5, 1fr);
+  padding: 6px; border-radius: 20px; border: 1px solid var(--asp-border); background: var(--asp-surface-strong);
+  box-shadow: 0 18px 40px -14px rgba(0, 0, 0, .55); padding-bottom: calc(6px + env(safe-area-inset-bottom));
+}
+.bottom-item {
+  display: flex; flex-direction: column; align-items: center; gap: 3px; padding: 7px 2px; border-radius: 14px; border: 0; background: none;
+  color: var(--mantine-color-dimmed); font: inherit; font-size: 11px; font-weight: 700; text-decoration: none; cursor: pointer;
+}
+.bottom-item.active { color: var(--asp-on-accent); background: var(--mantine-color-brand-4); }
+
+/* Pages fade in. */
+.page-enter { animation: page-in 220ms ease-out; }
+@keyframes page-in { from { opacity: 0; transform: translateY(6px); } to { opacity: 1; transform: none; } }
+
+/* Dashboard hero, like a poster: big type on a glowing bordered card. */
+.hero {
+  position: relative; overflow: hidden; border-radius: 22px; padding: 22px 24px;
+  border: 1px solid color-mix(in srgb, var(--mantine-color-brand-5) 40%, var(--asp-border));
+  background: radial-gradient(500px 220px at 0% 0%, color-mix(in srgb, var(--mantine-color-brand-6) 22%, transparent), transparent 70%), var(--asp-surface);
+}
+.hero-big { font-size: 44px; font-weight: 900; line-height: 1; letter-spacing: -0.02em;
+  background: linear-gradient(135deg, var(--mantine-color-brand-3), var(--mantine-color-teal-4)); -webkit-background-clip: text; background-clip: text; color: transparent; }
+@media (max-width: 48em) { .hero { padding: 18px; } .hero-big { font-size: 34px; } }
+.node-waiting { --node-accent: var(--mantine-color-blue-5); }

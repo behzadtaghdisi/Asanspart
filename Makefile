@@ -16,6 +16,7 @@ web:
 
 test:
 	go test -race ./...
+	go test -run 'TestAdvancedInbounds' ./internal/panel/syncer
 
 vet:
 	go vet ./...
@@ -27,6 +28,7 @@ fmt:
 check: vet
 	@test -z "$$(gofmt -l cmd internal)" || (echo "run 'make fmt':"; gofmt -l cmd internal; exit 1)
 	go test -race ./...
+	go test -run 'TestAdvancedInbounds' ./internal/panel/syncer
 
 clean:
 	rm -rf bin dist

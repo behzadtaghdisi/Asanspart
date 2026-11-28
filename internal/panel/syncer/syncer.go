@@ -6,6 +6,7 @@ package syncer
 import (
 	"context"
 	"errors"
+	"fmt"
 	"log/slog"
 	"sync"
 	"time"
@@ -102,6 +103,21 @@ func (s *Syncer) SyncNode(ctx context.Context, t core.NodeTarget) {
 		s.record(ctx, t, nil, err)
 		return
 	}
+	if !t.Enabled {
+		// Switched off in the panel: Xray must not run, so users of this
+		// node cannot connect. The traffic they made before still counts.
+		if !st.Stopped {
+			if err := c.Stop(ctx); err != nil {
+				s.log.Warn("stop node", "node", t.Name, "error", err)
+			} else {
+				st.Stopped, st.Running, st.StateHash = true, false, "stopped"
+				s.log.Info("stopped Xray on a switched-off node", "node", t.Name)
+			}
+		}
+		s.collectTraffic(ctx, c, t)
+		s.record(ctx, t, st, nil)
+		return
+	}
 	// Files such as geoip.dat go first, so the Xray that the next step may
 	// start finds them.
 	if want, err := s.svc.AssetHashes(ctx); err != nil {
@@ -135,20 +151,54 @@ func (s *Syncer) SyncNode(ctx context.Context, t core.NodeTarget) {
 			st.LastError = err.Error()
 			s.log.Warn("apply", "node", t.Name, "error", err)
 		} else {
-			st.StateHash, st.LastError = hash, ""
+			st.StateHash, st.LastError, st.Stopped, st.Running = hash, "", false, true
 			if res.Restarted {
 				s.log.Info("node restarted Xray", "node", t.Name)
 			}
 		}
 	}
 
+	s.collectTraffic(ctx, c, t)
+	s.record(ctx, t, st, nil)
+}
+
+func (s *Syncer) collectTraffic(ctx context.Context, c *client.Client, t core.NodeTarget) {
 	tr, err := c.Traffic(ctx, t.Batch)
 	if err != nil {
 		s.log.Warn("traffic", "node", t.Name, "error", err)
 	} else if err := s.svc.ApplyTraffic(ctx, t.ID, core.TrafficReport{Batch: tr.Batch, Users: tr.Users, Online: tr.Online}); err != nil {
 		s.log.Error("save traffic", "node", t.Name, "error", err)
 	}
-	s.record(ctx, t, st, nil)
+}
+
+// NodeAction runs an action on one node right away: "sync", "restart-xray",
+// "restart-service" or "stop".
+func (s *Syncer) NodeAction(ctx context.Context, nodeID int64, action string) error {
+	targets, err := s.svc.NodeTargets(ctx)
+	if err != nil {
+		return err
+	}
+	for _, t := range targets {
+		if t.ID != nodeID {
+			continue
+		}
+		ctx, cancel := context.WithTimeout(ctx, 30*time.Second)
+		defer cancel()
+		c := s.client(t)
+		switch action {
+		case "sync":
+			s.SyncNode(ctx, t)
+			return nil
+		case "restart-xray":
+			return c.Restart(ctx, "xray")
+		case "restart-service":
+			return c.Restart(ctx, "service")
+		case "stop":
+			return c.Stop(ctx)
+		}
+		return fmt.Errorf("unknown action %q", action)
+	}
+	return core.ErrNodeNotFound
 }
 
 func (s *Syncer) record(ctx context.Context, t core.NodeTarget, st *nodeapi.Status, callErr error) {

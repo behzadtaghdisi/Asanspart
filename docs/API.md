@@ -93,11 +93,16 @@ curl -s -H "Authorization: Bearer $TOKEN" "$BASE/users?status=active&sort=expire
 |---|---|
 | `GET/POST /api/profiles` · `GET/PUT/DELETE /api/profiles/{id}` | `{name, config}`. `config` یک کانفیگ کامل Xray است. اینباندهای VLESS، VMess، Trojan، Shadowsocks و Hysteria کاربرهای پنل را می‌گیرند؛ `clients` داخلشان نادیده گرفته می‌شود. هر اینباند `tag` یکتا می‌خواهد. بخش `api` و آمار را خود نود اضافه می‌کند. |
 | `GET /api/inbounds` | همه‌ی اینباندهای مدیریت‌شده با `id`، `profileId`، `tag`، `protocol`، `port`، `network`، `security` |
-| `GET/POST /api/nodes` · `GET/PUT/DELETE /api/nodes/{id}` | `{name, address, key, profileId, inboundIds, country, trafficMultiplier, enabled, note, sortOrder}`. `key` همان کلیدی است که `asanspart node init` چاپ می‌کند (`asnode1.…`). در `PUT` اگر `key` خالی باشد، کلید قبلی می‌ماند. `inboundIds` خالی یعنی همه‌ی اینباندهای پروفایل. پاسخ وضعیت اتصال را دارد: `connected`، `lastSeenAt`، `lastError`، `xrayVersion`، `trafficUpBytes`، `trafficDownBytes`، `onlineUsers`. راز نود هیچ‌وقت برگردانده نمی‌شود. |
+| `GET/POST /api/nodes` · `GET/PUT/DELETE /api/nodes/{id}` | `{name, address, key, apiPort, profileId, inboundIds, country, trafficMultiplier, enabled, note, sortOrder}`. بدون `key`، پنل هویت نود را می‌سازد و دستور نصب را از `/setup` می‌دهی. `key` همان کلیدی است که `asanspart node init` چاپ می‌کند (`asnode1.…`). در `PUT` اگر `key` خالی باشد، کلید قبلی می‌ماند. `inboundIds` خالی یعنی همه‌ی اینباندهای پروفایل. پاسخ وضعیت اتصال را دارد: `connected`، `lastSeenAt`، `lastError`، `xrayVersion`، `trafficUpBytes`، `trafficDownBytes`، `onlineUsers`. راز نود هیچ‌وقت برگردانده نمی‌شود. |
 | `GET/POST /api/hosts` · `PUT/DELETE /api/hosts/{id}` | `{inboundId, remark, address, port, sni, hostHeader, path, alpn, fingerprint, allowInsecure, enabled, sortOrder}`. هر Host یک خط در سابسکریپشن است، مثلاً با دامنه یا CDN. اگر اینباندی Host نداشته باشد، برای هر نود یک خط با آدرس نود و پورت اینباند ساخته می‌شود. |
 
 | `GET /api/assets` · `PUT /api/assets/{name}` · `DELETE /api/assets/{name}` | فایل‌هایی که به همه‌ی نودها فرستاده می‌شوند (مثل `geoip.dat`). `PUT` بدنه را خام می‌گیرد (حداکثر ۱۲۸ مگابایت). |
 | `POST /api/assets/fetch` | `{name, url}`: پنل فایل را خودش از آدرس دانلود می‌کند |
+| `GET /api/nodes/{id}/setup` | دستور نصب نودی که پنل ساخته: `{setupKey, command, panelIps}` |
+| `POST /api/nodes/{id}/actions/{action}` | `sync`، `restart-xray`، `restart-service` |
+| `POST /api/tools/vless-encryption` | `{x25519: {decryption, encryption}, mlkem768: {…}}` از ابزار خود Xray |
+| `POST /api/tools/mldsa65` · `POST /api/tools/ech` | کلید ML-DSA-65 برای REALITY و کلید ECH برای TLS |
+| `GET /api/template-variables` | فهرست متغیرهای قالب |
 | `POST /api/tools/reality-keys` | یک جفت کلید جدید REALITY: `{privateKey, publicKey}` |
 | `POST /api/tools/reality-public-key` | `{privateKey}` ← `{publicKey}` |
 | `GET/PUT /api/settings/subscription` | `{title, updateHours, announce, announceAsConfig, supportUrl, webPageUrl, page, pageNote, pageLang, remarkPrefix}` |

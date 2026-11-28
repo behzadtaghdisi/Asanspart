@@ -50,6 +50,9 @@ type Panel struct {
 	// SubBaseURL is the address subscription links are built from, such as
 	// "http://1.2.3.4:8080". Empty uses the address the panel is opened at.
 	SubBaseURL string `json:"subBaseUrl,omitempty"`
+	// PublicIP is the address nodes see the panel connect from. It goes into
+	// node setup keys so nodes answer only the panel. Empty detects it.
+	PublicIP string `json:"publicIp,omitempty"`
 	// TrustProxy reads the client address from X-Forwarded-For. Turn it on
 	// only behind a proxy you control.
 	TrustProxy bool `json:"trustProxy,omitempty"`

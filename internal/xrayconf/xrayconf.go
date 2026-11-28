@@ -76,6 +76,17 @@ type object = map[string]json.RawMessage
 // Parse reads an Xray config. It returns the config with the client lists
 // of managed inbounds removed, and every inbound.
 func Parse(config []byte) (json.RawMessage, []Inbound, error) {
+	return parse(config, true)
+}
+
+// ParseForPanel is Parse for storing a profile: clients are removed, but the
+// panel's own keys (_asp…) and switched-off rules and outbounds stay, so the
+// editor shows them again.
+func ParseForPanel(config []byte) (json.RawMessage, []Inbound, error) {
+	return parse(config, false)
+}
+
+func parse(config []byte, forXray bool) (json.RawMessage, []Inbound, error) {
 	var root object
 	if err := json.Unmarshal(config, &root); err != nil {
 		return nil, nil, fmt.Errorf("the config is not a JSON object: %v", err)
@@ -102,13 +113,75 @@ func Parse(config []byte) (json.RawMessage, []Inbound, error) {
 			}
 			seen[in.Tag] = true
 		}
+		// The panel's own notes (client settings for links) stay in in.Raw
+		// but never reach Xray.
+		if forXray {
+			stripPanelKeys(raw)
+		}
 		raws[i] = raw
 		inbounds = append(inbounds, in)
 	}
 	b, _ := json.Marshal(raws)
 	root["inbounds"] = b
+	if forXray {
+		if err := dropDisabled(root); err != nil {
+			return nil, nil, err
+		}
+	}
 	stripped, _ := json.Marshal(root)
 	return stripped, inbounds, nil
+}
+
+// PanelKey is the prefix of keys the panel keeps in a config for itself, such
+// as "_asp" (client settings for links) and "_aspDisabled".
+const PanelKey = "_asp"
+
+func stripPanelKeys(o object) {
+	for k := range o {
+		if strings.HasPrefix(k, PanelKey) {
+			delete(o, k)
+		}
+	}
+}
+
+// dropDisabled removes outbounds and routing rules switched off in the panel
+// ("_aspDisabled": true) and the panel's keys from the rest.
+func dropDisabled(root object) error {
+	keep := func(list []object) []object {
+		out := list[:0]
+		for _, o := range list {
+			var off bool
+			json.Unmarshal(o[PanelKey+"Disabled"], &off) //nolint:errcheck
+			if off {
+				continue
+			}
+			stripPanelKeys(o)
+			out = append(out, o)
+		}
+		return out
+	}
+	if root["outbounds"] != nil {
+		var list []object
+		if err := json.Unmarshal(root["outbounds"], &list); err != nil {
+			return fmt.Errorf("outbounds: %v", err)
+		}
+		root["outbounds"], _ = json.Marshal(keep(list))
+	}
+	if root["routing"] != nil {
+		var routing object
+		if err := json.Unmarshal(root["routing"], &routing); err != nil {
+			return fmt.Errorf("routing: %v", err)
+		}
+		if routing["rules"] != nil {
+			var rules []object
+			if err := json.Unmarshal(routing["rules"], &rules); err != nil {
+				return fmt.Errorf("routing rules: %v", err)
+			}
+			routing["rules"], _ = json.Marshal(keep(rules))
+		}
+		root["routing"], _ = json.Marshal(routing)
+	}
+	return nil
 }
 
 func parseInbound(raw object) (Inbound, error) {
@@ -174,8 +247,13 @@ func parseInbound(raw object) (Inbound, error) {
 
 	switch in.Protocol {
 	case VLESS:
+		// settings.flow is the panel's choice for every user ("none" turns
+		// Vision off); Xray reads flow per user, so it is set on each client.
 		if f, ok := settings["flow"]; ok {
 			json.Unmarshal(f, &in.Flow) //nolint:errcheck
+			if in.Flow == "none" {
+				in.Flow = ""
+			}
 		} else if in.Network == "tcp" && (in.Security == "tls" || in.Security == "reality") {
 			in.Flow = "xtls-rprx-vision"
 		}

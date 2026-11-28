@@ -130,7 +130,7 @@ func (in *ProfileInput) validate() ([]xrayconf.Inbound, json.RawMessage, error) 
 	if in.Name == "" || len(in.Name) > 64 {
 		return nil, nil, errInvalid("name", "invalid", "the name must have 1 to 64 characters")
 	}
-	stripped, inbounds, err := xrayconf.Parse(in.Config)
+	stripped, inbounds, err := xrayconf.ParseForPanel(in.Config)
 	if err != nil {
 		return nil, nil, errInvalid("config", "invalid_config", err.Error())
 	}

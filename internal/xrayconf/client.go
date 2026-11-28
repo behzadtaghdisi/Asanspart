@@ -77,6 +77,24 @@ func RealityPublicKey(privateKey string) (string, error) {
 	return base64.RawURLEncoding.EncodeToString(pub), nil
 }
 
+// Hints are client settings the panel keeps in an inbound under "_asp": they
+// go into share links but not to Xray, which has no use for them.
+type Hints struct {
+	// Fingerprint is the uTLS fingerprint clients use; default chrome.
+	Fingerprint string `json:"fingerprint,omitempty"`
+	// SNI replaces the server name clients send with TLS.
+	SNI string `json:"sni,omitempty"`
+	// Encryption is the client half of VLESS Encryption.
+	Encryption           string `json:"encryption,omitempty"`
+	PinnedPeerCertSHA256 string `json:"pinnedPeerCertSha256,omitempty"`
+	VerifyPeerCertByName string `json:"verifyPeerCertByName,omitempty"`
+	ECHConfigList        string `json:"echConfigList,omitempty"`
+	AllowInsecure        bool   `json:"allowInsecure,omitempty"`
+	// SpiderX and MLDSA65Verify are REALITY client settings.
+	SpiderX       string `json:"spiderX,omitempty"`
+	MLDSA65Verify string `json:"mldsa65Verify,omitempty"`
+}
+
 // ClientSpec returns how a user connects to an inbound at address:port: the
 // outbound a client app needs, which the subscription turns into a link.
 func ClientSpec(in *Inbound, c Client, address string, port int) (*outbound.Spec, error) {
@@ -86,6 +104,7 @@ func ClientSpec(in *Inbound, c Client, address string, port int) (*outbound.Spec
 			Password   string `json:"password"`
 		} `json:"settings"`
 		StreamSettings serverStream `json:"streamSettings"`
+		Hints          Hints        `json:"_asp"`
 	}
 	if err := json.Unmarshal(in.Raw, &raw); err != nil {
 		return nil, err
@@ -96,7 +115,10 @@ func ClientSpec(in *Inbound, c Client, address string, port int) (*outbound.Spec
 	switch in.Protocol {
 	case VLESS:
 		if d := raw.Settings.Decryption; d != "" && d != "none" {
-			return nil, errors.New("VLESS encryption needs the client key, which the server config does not hold")
+			if raw.Hints.Encryption == "" {
+				return nil, errors.New("VLESS encryption needs the client key; generate it in the inbound form")
+			}
+			s.Encryption = raw.Hints.Encryption
 		}
 		s.Protocol, s.UUID, s.Flow = outbound.VLESS, c.UUID, in.Flow
 	case VMess:
@@ -152,15 +174,25 @@ func ClientSpec(in *Inbound, c Client, address string, port int) (*outbound.Spec
 	s.Transport = t
 	s.FinalMask = st.FinalMask
 
+	h := raw.Hints
+	fp := h.Fingerprint
+	if fp == "" {
+		fp = "chrome"
+	}
 	switch in.Security {
 	case "tls":
-		s.TLS = &outbound.TLS{ServerName: st.TLSSettings.ServerName, ALPN: st.TLSSettings.ALPN, Fingerprint: "chrome"}
+		s.TLS = &outbound.TLS{ServerName: st.TLSSettings.ServerName, ALPN: st.TLSSettings.ALPN, Fingerprint: fp,
+			PinnedPeerCertSHA256: h.PinnedPeerCertSHA256, VerifyPeerCertByName: h.VerifyPeerCertByName,
+			ECHConfigList: h.ECHConfigList, Insecure: h.AllowInsecure}
+		if h.SNI != "" {
+			s.TLS.ServerName = h.SNI
+		}
 	case "reality":
 		pub, err := RealityPublicKey(st.RealitySettings.PrivateKey)
 		if err != nil {
 			return nil, err
 		}
-		r := &outbound.TLS{Reality: true, PublicKey: pub, Fingerprint: "chrome"}
+		r := &outbound.TLS{Reality: true, PublicKey: pub, Fingerprint: fp, SpiderX: h.SpiderX, MLDSA65Verify: h.MLDSA65Verify}
 		if len(st.RealitySettings.ServerNames) > 0 {
 			r.ServerName = st.RealitySettings.ServerNames[0]
 		}

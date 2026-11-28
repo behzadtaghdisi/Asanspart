@@ -29,6 +29,43 @@ type Key struct {
 
 const keyPrefix = "asnode1."
 
+// setupPrefix starts a setup key: everything a new node needs, made by the
+// panel when a node is created there first.
+const setupPrefix = "asnode-setup1."
+
+// Setup is what the panel hands a new node: its certificate and key, the
+// secret, the API port and the panel addresses allowed to call it.
+type Setup struct {
+	Port     int      `json:"p"`
+	CertPEM  string   `json:"c"`
+	KeyPEM   string   `json:"k"`
+	Secret   string   `json:"s"`
+	PanelIPs []string `json:"i,omitempty"`
+}
+
+// Encode returns the setup key.
+func (s Setup) Encode() string {
+	b, _ := json.Marshal(s)
+	return setupPrefix + base64.RawURLEncoding.EncodeToString(b)
+}
+
+// ParseSetup reads a setup key.
+func ParseSetup(text string) (Setup, error) {
+	var s Setup
+	body, ok := strings.CutPrefix(strings.TrimSpace(text), setupPrefix)
+	if !ok {
+		return s, errors.New(`a setup key starts with "` + setupPrefix + `"`)
+	}
+	b, err := base64.RawURLEncoding.DecodeString(body)
+	if err != nil || json.Unmarshal(b, &s) != nil {
+		return s, errors.New("the setup key is damaged")
+	}
+	if s.Port < 1 || s.Port > 65535 || s.CertPEM == "" || s.KeyPEM == "" || len(s.Secret) < 32 {
+		return s, errors.New("the setup key is incomplete")
+	}
+	return s, nil
+}
+
 var hexRe = regexp.MustCompile(`^[0-9a-f]{64}$`)
 
 // Encode returns the key as one line of text.
@@ -71,6 +108,8 @@ type Status struct {
 	MemoryBytes uint64    `json:"memoryBytes"`
 	// System describes the server the node runs on.
 	System *sysinfo.Info `json:"system,omitempty"`
+	// Stopped is true when the panel switched the node off: Xray does not run.
+	Stopped bool `json:"stopped,omitempty"`
 	// Assets maps the files in the node's asset folder to their SHA-256.
 	Assets map[string]string `json:"assets,omitempty"`
 }
@@ -80,6 +119,13 @@ type ApplyRequest struct {
 	State engine.State `json:"state"`
 	// Hash identifies the state; the node reports it back in Status.
 	Hash string `json:"hash"`
+}
+
+// RestartRequest is the body of POST /v1/restart.
+type RestartRequest struct {
+	// What is "xray" (restart Xray with the current state) or "service"
+	// (exit, for systemd to start the node again).
+	What string `json:"what"`
 }
 
 // ApplyResponse is the answer to POST /v1/apply.

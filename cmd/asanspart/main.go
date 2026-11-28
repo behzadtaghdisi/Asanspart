@@ -35,6 +35,9 @@ Commands:
                                print the node key for the panel
   node run [-data-dir dir] [-listen addr] [-panel-ip list]
                                run the node (Xray is built in)
+  node setup [-data-dir dir] SETUP-KEY
+                               use the identity the panel made for this node
+                               (the setup key from "New node" in the panel)
   node key [-data-dir dir]     print the node key again
 
   admin create-owner -username name [-password pw] [-config path]
@@ -98,8 +101,10 @@ func run(args []string, stdin io.Reader, stdout io.Writer) error {
 			return nodeRun(args[2:])
 		case "key":
 			return nodeKey(args[2:], stdout)
+		case "setup":
+			return nodeSetup(args[2:], stdout)
 		}
-		return errors.New("usage: asanspart node init|run|key")
+		return errors.New("usage: asanspart node init|setup|run|key")
 	case "db":
 		if sub == "migrate" {
 			return dbMigrate(args[2:], stdout)

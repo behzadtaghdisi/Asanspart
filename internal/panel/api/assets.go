@@ -7,6 +7,7 @@ import (
 
 	"github.com/behzadtaghdisi/asanspart/internal/core"
 	"github.com/behzadtaghdisi/asanspart/internal/xrayconf"
+	"github.com/behzadtaghdisi/asanspart/internal/xraytool"
 )
 
 func (s *Server) assetRoutes() {
@@ -47,6 +48,46 @@ func (s *Server) assetRoutes() {
 			return nil, err
 		}
 		return s.svc.SaveSubscriptionSettings(r.Context(), a, in)
+	}))
+	m.HandleFunc("GET /api/template-variables", s.authed(func(r *http.Request, a *core.Actor) (any, error) {
+		return core.TemplateVariables, nil
+	}))
+	m.HandleFunc("POST /api/tools/vless-encryption", s.authed(func(r *http.Request, a *core.Actor) (any, error) {
+		x, pq, err := xraytool.VLESSEncryption()
+		if err != nil {
+			return nil, err
+		}
+		return map[string]any{"x25519": x, "mlkem768": pq}, nil
+	}))
+	m.HandleFunc("POST /api/tools/mldsa65", s.authed(func(r *http.Request, a *core.Actor) (any, error) {
+		var in struct {
+			Seed string `json:"seed"`
+		}
+		if r.ContentLength > 0 {
+			if err := decode(r, &in); err != nil {
+				return nil, err
+			}
+		}
+		seed, verify, err := xraytool.MLDSA65(in.Seed)
+		if err != nil {
+			return nil, &core.Error{Kind: core.KindInvalid, Code: "invalid", Field: "seed", Message: err.Error()}
+		}
+		return map[string]string{"seed": seed, "verify": verify}, nil
+	}))
+	m.HandleFunc("POST /api/tools/ech", s.authed(func(r *http.Request, a *core.Actor) (any, error) {
+		var in struct {
+			ServerName string `json:"serverName"`
+		}
+		if r.ContentLength > 0 {
+			if err := decode(r, &in); err != nil {
+				return nil, err
+			}
+		}
+		list, keys, err := xraytool.ECH(in.ServerName)
+		if err != nil {
+			return nil, err
+		}
+		return map[string]string{"configList": list, "serverKeys": keys}, nil
 	}))
 	// A new REALITY key pair for the inbound form.
 	m.HandleFunc("POST /api/tools/reality-keys", s.authed(func(r *http.Request, a *core.Actor) (any, error) {

@@ -67,6 +67,8 @@ Panel options:
   --owner-password P password of the first account (default: generated)
 
 Node options:
+  --setup KEY        the setup key from "New node" in the panel (asnode-setup1.…);
+                     it holds everything, so nothing is asked
   --panel-ip IP      address of the panel; only it may control the node
   --api-port N       node API port (default: 62050)
   --no-geo           do not download geoip.dat and geosite.dat
@@ -79,13 +81,14 @@ EOF
 # --- arguments ---------------------------------------------------------------
 CMD=""; TARGET=""; VERSION=""; BINARY=""; URL=""; NO_SERVICE=0; YES=0
 DOMAIN=""; EMAIL=""; PORT=""; MODE=""; SUB_PORT=""; DB_URL=""; OWNER=""; OWNER_PW=""
-PANEL_IP=""; API_PORT=""; PURGE=0; PUBLIC_IP=""; NO_GEO=0
+PANEL_IP=""; API_PORT=""; PURGE=0; PUBLIC_IP=""; NO_GEO=0; SETUP=""
 
 while (($#)); do
   case "$1" in
     panel|node|all|update|uninstall|status)
       if [[ -z "$CMD" ]]; then CMD="$1"; elif [[ -z "$TARGET" ]]; then TARGET="$1"; else die "unexpected: $1"; fi ;;
     --no-geo) NO_GEO=1 ;;
+    --setup) SETUP="${2:?}"; shift ;;
     --version) VERSION="${2:?}"; shift ;;
     --binary) BINARY="${2:?}"; shift ;;
     --url) URL="${2:?}"; shift ;;
@@ -321,6 +324,7 @@ install_panel() {
     rm -f "$newconf"
     local args=(panel init -config "$newconf" -database-url "$DB_URL" -listen ":$PORT" -data-dir "$PANEL_DATA")
     ip="$(public_ip)"
+    [[ -n "$ip" ]] && args+=(-public-ip "$ip")
     case "$MODE" in
       acme) args+=(-acme-domain "$DOMAIN"); [[ -n "$EMAIL" ]] && args+=(-acme-email "$EMAIL") ;;
       selfsigned)
@@ -409,11 +413,21 @@ EOF
 }
 
 # --- node --------------------------------------------------------------------
+# resolve_ip turns a name into its IPv4 address; an IP stays as it is.
+resolve_ip() {
+  local v="$1"
+  if [[ "$v" =~ ^[0-9.]+$ || "$v" == *:* || "$v" == */* ]]; then printf '%s' "$v"; return; fi
+  getent ahostsv4 "$v" 2>/dev/null | awk 'NR==1 {print $1}'
+}
+
 install_node() {
   local existing=0
   [[ -f "$UNIT_DIR/asanspart-node.service" || -f "$NODE_DATA/secret" ]] && existing=1
+  # A setup key from the panel brings the identity, port and panel address,
+  # and replaces whatever the node had.
+  [[ -n "$SETUP" ]] && existing=0
 
-  if [[ $existing -eq 0 ]]; then
+  if [[ $existing -eq 0 && -z "$SETUP" ]]; then
     if [[ -z "$PANEL_IP" ]]; then
       say ""
       say "${B}آدرس پنل / Panel address${N}"
@@ -424,7 +438,14 @@ install_node() {
     fi
     [[ -n "$API_PORT" ]] || { ask "Node API port" "62050"; API_PORT="$REPLY"; }
     valid_port "$API_PORT" || die "invalid port: $API_PORT"
-    [[ -n "$PANEL_IP" ]] || warn "no panel IP given: the node answers anyone who has its key"
+    if [[ -n "$PANEL_IP" ]]; then
+      local resolved; resolved="$(resolve_ip "$PANEL_IP")"
+      [[ -n "$resolved" ]] || die "could not find the address of $PANEL_IP; give the panel server's IP"
+      [[ "$resolved" != "$PANEL_IP" ]] && warn "$PANEL_IP is a name; using its address $resolved (behind a CDN this is wrong: give the panel server's own IP)"
+      PANEL_IP="$resolved"
+    else
+      warn "no panel IP given: the node answers anyone who has its key"
+    fi
   fi
 
   install_binary
@@ -439,9 +460,17 @@ install_node() {
   mkdir -p "$NODE_DATA"
   chmod 0700 "$NODE_DATA"
   fetch_geo
-  local key
-  key="$("$BIN" node init -data-dir "$NODE_DATA" -port "$API_PORT" | awk 'NF {l=$0} END {print l}')"
-  [[ "$key" == asnode1.* ]] || die "could not create the node key"
+  local key=""
+  if [[ -n "$SETUP" ]]; then
+    local out
+    out="$("$BIN" node setup -data-dir "$NODE_DATA" "$SETUP")" || die "the setup key was not accepted"
+    API_PORT="$(printf '%s\n' "$out" | awk -F= '$1=="port" {print $2}')"
+    PANEL_IP="$(printf '%s\n' "$out" | awk -F= '$1=="panel_ips" {print $2}')"
+    ok "node identity installed from the panel"
+  else
+    key="$("$BIN" node init -data-dir "$NODE_DATA" -port "$API_PORT" | awk 'NF {l=$0} END {print l}')"
+    [[ "$key" == asnode1.* ]] || die "could not create the node key"
+  fi
 
   local started=0
   if systemd_ok; then
@@ -468,7 +497,22 @@ EOF
       ok "the node is running"
     fi
   fi
-  open_firewall "$API_PORT" "$PANEL_IP"
+  local ip1
+  for ip1 in ${PANEL_IP//,/ }; do open_firewall "$API_PORT" "$ip1"; done
+  [[ -n "$PANEL_IP" ]] || open_firewall "$API_PORT"
+
+  if [[ -n "$SETUP" ]]; then
+    say ""
+    say "${B}${G}نود نصب شد و به پنل وصل می‌شود / Node installed${N}"
+    say "  پنل ظرف ۱۰ ثانیه وصل می‌شود؛ وضعیت را در صفحه‌ی نودها ببین."
+    say "  The panel connects within 10 seconds; watch the Nodes page."
+    say "  API port: $API_PORT   panel: ${PANEL_IP:-any}"
+    if [[ $started -eq 0 ]]; then
+      say ""
+      say "Start the node yourself:  $BIN node run -data-dir $NODE_DATA -listen :$API_PORT${PANEL_IP:+ -panel-ip $PANEL_IP}"
+    fi
+    return
+  fi
 
   say ""
   say "${B}${G}نود نصب شد / Node installed${N}"

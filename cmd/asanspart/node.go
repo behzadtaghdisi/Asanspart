@@ -35,6 +35,28 @@ func nodeInit(args []string, stdout io.Writer) error {
 	return nil
 }
 
+// nodeSetup writes the identity a panel made for this node (the setup key
+// from "New node" in the panel) and prints the settings the service needs.
+func nodeSetup(args []string, stdout io.Writer) error {
+	fs := flag.NewFlagSet("node setup", flag.ContinueOnError)
+	dir := fs.String("data-dir", defaultNodeDir, "where the node keeps its certificate, secret and state")
+	if err := fs.Parse(args); err != nil {
+		return err
+	}
+	if fs.NArg() != 1 {
+		return errors.New("usage: asanspart node setup [-data-dir dir] SETUP-KEY")
+	}
+	s, err := nodeapi.ParseSetup(fs.Arg(0))
+	if err != nil {
+		return err
+	}
+	if _, err := agent.Setup(*dir, s); err != nil {
+		return err
+	}
+	fmt.Fprintf(stdout, "port=%d\npanel_ips=%s\n", s.Port, strings.Join(s.PanelIPs, ","))
+	return nil
+}
+
 func nodeRun(args []string) error {
 	fs := flag.NewFlagSet("node run", flag.ContinueOnError)
 	dir := fs.String("data-dir", defaultNodeDir, "data directory made by node init")

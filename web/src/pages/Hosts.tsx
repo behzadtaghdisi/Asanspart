@@ -4,6 +4,7 @@ import { IconEdit, IconPlus, IconTrash, IconWorldWww } from '@tabler/icons-react
 import { useQuery } from '@tanstack/react-query';
 import { useState } from 'react';
 import { Empty, PageHeader } from '../components/ui';
+import { VarInput } from '../components/TemplateVars';
 import { del, get, post, put } from '../lib/api';
 import { useCan } from '../lib/auth';
 import { fieldError } from '../lib/errors';
@@ -167,7 +168,7 @@ function HostModal({ host, onClose }: { host?: Host; onClose: () => void }) {
               onChange={(x) => setV({ ...v, inboundId: x })}
               error={fe('inboundId')}
             />
-            <TextInput label={t('نام در اپ کاربر', 'Remark in the app')} required value={v.remark} onChange={(e) => setV({ ...v, remark: e.currentTarget.value })} error={fe('remark')} placeholder="🇩🇪 Germany CDN" />
+            <VarInput perLink label={t('نام در اپ کاربر', 'Remark in the app')} required value={v.remark} onChange={(x) => setV({ ...v, remark: x })} error={fe('remark')} placeholder="🇩🇪 CDN · {{DAYS_LEFT}}d" />
             {text('address', t('آدرس', 'Address'), t('خالی = آدرس نود', 'empty = node address'))}
             <NumberInput label={t('پورت', 'Port')} placeholder={t('پورت اینباند', 'inbound port')} min={0} max={65535} value={v.port || ''} onChange={(x) => setV({ ...v, port: Number(x) || 0 })} error={fe('port')} />
             {text('sni', 'SNI')}

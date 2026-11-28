@@ -25,7 +25,7 @@ export default function Users() {
   const [status, setStatus] = useState(params.get('status') ?? '');
   const [sort, setSort] = useState<string>(params.get('sort') ?? 'newest');
   const [page, setPage] = useState(1);
-  const [create, setCreate] = useState<'one' | 'batch' | null>(null);
+  const [create, setCreate] = useState<'one' | 'batch' | null>(() => (params.get('new') ? 'one' : null));
   const open = params.get('user') ? Number(params.get('user')) : null;
   const setOpen = (id: number | null) => {
     const p = new URLSearchParams(params);

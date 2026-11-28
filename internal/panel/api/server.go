@@ -52,7 +52,14 @@ type Options struct {
 	SubBaseURL string
 	// SubPathAliases are more paths that serve subscriptions.
 	SubPathAliases []string
-	Logger         *slog.Logger
+	// Nodes runs actions on nodes right away, such as a restart.
+	Nodes  NodeActions
+	Logger *slog.Logger
+}
+
+// NodeActions is what the syncer offers the API.
+type NodeActions interface {
+	NodeAction(ctx context.Context, nodeID int64, action string) error
 }
 
 // Server serves the API.

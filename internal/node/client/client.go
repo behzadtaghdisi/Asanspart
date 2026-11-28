@@ -113,6 +113,18 @@ func (c *Client) Traffic(ctx context.Context, ack uint64) (*nodeapi.TrafficRespo
 }
 
 // Close releases idle connections.
+// Stop shuts Xray down until the next Apply.
+func (c *Client) Stop(ctx context.Context) error {
+	var out map[string]string
+	return c.do(ctx, http.MethodPost, "/v1/stop", map[string]string{}, &out)
+}
+
+// Restart restarts Xray ("xray") or the node service ("service").
+func (c *Client) Restart(ctx context.Context, what string) error {
+	var out map[string]string
+	return c.do(ctx, http.MethodPost, "/v1/restart", nodeapi.RestartRequest{What: what}, &out)
+}
+
 // PutAsset uploads a file to the node's asset folder.
 func (c *Client) PutAsset(ctx context.Context, name string, content []byte, sha256Hex string) error {
 	req, err := http.NewRequestWithContext(ctx, http.MethodPut, c.base+"/v1/assets/"+url.PathEscape(name), bytes.NewReader(content))

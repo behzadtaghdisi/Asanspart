@@ -1,9 +1,8 @@
 package core
 
 import (
-	"github.com/behzadtaghdisi/asanspart/internal/sysinfo"
-
 	"context"
+	"encoding/json"
 	"errors"
 	"net"
 	"strings"
@@ -11,8 +10,10 @@ import (
 
 	"github.com/jackc/pgx/v5"
 
+	"github.com/behzadtaghdisi/asanspart/internal/node/agent"
 	"github.com/behzadtaghdisi/asanspart/internal/node/nodeapi"
 	"github.com/behzadtaghdisi/asanspart/internal/policy"
+	"github.com/behzadtaghdisi/asanspart/internal/sysinfo"
 )
 
 // Node is a server that runs inbounds for the panel.
@@ -38,18 +39,24 @@ type Node struct {
 	OnlineUsers       int           `json:"onlineUsers"`
 	CreatedAt         time.Time     `json:"createdAt"`
 	System            *sysinfo.Info `json:"system,omitempty"`
+	// Managed is true when the panel made the node's identity, so it can show
+	// the install command.
+	Managed bool `json:"managed"`
+	// Stopped is true when Xray on the node is stopped because the node is
+	// switched off.
+	Stopped bool `json:"stopped"`
 }
 
 const nodeSelect = `SELECT n.id, n.name, n.address, n.api_port, n.country, n.traffic_multiplier, n.enabled, n.profile_id,
 	array(SELECT ni.inbound_id FROM node_inbounds ni WHERE ni.node_id = n.id ORDER BY ni.inbound_id),
 	n.note, n.sort_order, n.connected, n.last_seen_at, n.last_error, n.xray_version, n.node_version,
-	n.traffic_up_bytes, n.traffic_down_bytes, n.online_users, n.created_at, n.system FROM nodes n`
+	n.traffic_up_bytes, n.traffic_down_bytes, n.online_users, n.created_at, n.system, n.identity IS NOT NULL, n.stopped FROM nodes n`
 
 func scanNode(row pgx.Row) (*Node, error) {
 	var n Node
 	err := row.Scan(&n.ID, &n.Name, &n.Address, &n.APIPort, &n.Country, &n.TrafficMultiplier, &n.Enabled, &n.ProfileID,
 		&n.InboundIDs, &n.Note, &n.SortOrder, &n.Connected, &n.LastSeenAt, &n.LastError, &n.XrayVersion, &n.NodeVersion,
-		&n.TrafficUpBytes, &n.TrafficDownBytes, &n.OnlineUsers, &n.CreatedAt, &n.System)
+		&n.TrafficUpBytes, &n.TrafficDownBytes, &n.OnlineUsers, &n.CreatedAt, &n.System, &n.Managed, &n.Stopped)
 	if n.InboundIDs == nil {
 		n.InboundIDs = []int64{}
 	}
@@ -78,6 +85,9 @@ type NodeInput struct {
 	InboundIDs        []int64  `json:"inboundIds"`
 	Note              string   `json:"note"`
 	SortOrder         int      `json:"sortOrder"`
+	// APIPort is the node's API port when the panel makes the node's
+	// identity (no key given). Default 62050.
+	APIPort int `json:"apiPort"`
 }
 
 // GetNode returns one node.
@@ -121,8 +131,8 @@ func (in *NodeInput) validate(creating bool) (*nodeapi.Key, error) {
 	if m := in.TrafficMultiplier; m != nil && (*m < 0 || *m > 100) {
 		return nil, errInvalid("trafficMultiplier", "invalid", "the multiplier must be between 0 and 100")
 	}
-	if creating && in.Key == "" {
-		return nil, errInvalid("key", "required", "paste the key the node printed when it was installed")
+	if in.APIPort != 0 && (in.APIPort < 1 || in.APIPort > 65535) {
+		return nil, errInvalid("apiPort", "invalid", "the port must be 1 to 65535")
 	}
 	if in.Key == "" {
 		return nil, nil
@@ -168,6 +178,26 @@ func (s *Service) CreateNode(ctx context.Context, a *Actor, in NodeInput) (*Node
 	if err != nil {
 		return nil, err
 	}
+	// Without a key the panel makes the node's identity; the node is then
+	// installed with the setup key (see NodeSetup).
+	var identity string
+	if key == nil {
+		id, err := agent.NewIdentity()
+		if err != nil {
+			return nil, err
+		}
+		port := in.APIPort
+		if port == 0 {
+			port = nodeapi.DefaultPort
+		}
+		k, err := id.Key(port)
+		if err != nil {
+			return nil, err
+		}
+		key = &k
+		b, _ := json.Marshal(id)
+		identity = s.Box.Seal(string(b))
+	}
 	mult := 1.0
 	if in.TrafficMultiplier != nil {
 		mult = *in.TrafficMultiplier
@@ -181,9 +211,9 @@ func (s *Service) CreateNode(ctx context.Context, a *Actor, in NodeInput) (*Node
 			}
 		}
 		if err := tx.QueryRow(ctx, `INSERT INTO nodes (name, address, api_port, cert_sha256, secret, country, traffic_multiplier,
-			enabled, profile_id, note, sort_order) VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11) RETURNING id`,
+			enabled, profile_id, note, sort_order, identity) VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11, NULLIF($12, '')) RETURNING id`,
 			in.Name, in.Address, key.Port, key.CertSHA256, s.Box.Seal(key.Secret), strings.ToUpper(in.Country), mult, enabled,
-			in.ProfileID, in.Note, in.SortOrder).Scan(&id); err != nil {
+			in.ProfileID, in.Note, in.SortOrder, identity).Scan(&id); err != nil {
 			return uniqueViolation(err, "name", "a node with this name already exists")
 		}
 		if err := setNodeInbounds(ctx, tx, id, in.ProfileID, in.InboundIDs); err != nil {
@@ -231,7 +261,7 @@ func (s *Service) UpdateNode(ctx context.Context, a *Actor, id int64, in NodeInp
 			return uniqueViolation(err, "name", "a node with this name already exists")
 		}
 		if key != nil {
-			if _, err := tx.Exec(ctx, `UPDATE nodes SET api_port = $2, cert_sha256 = $3, secret = $4, traffic_batch = 0 WHERE id = $1`,
+			if _, err := tx.Exec(ctx, `UPDATE nodes SET api_port = $2, cert_sha256 = $3, secret = $4, traffic_batch = 0, identity = NULL WHERE id = $1`,
 				id, key.Port, key.CertSHA256, s.Box.Seal(key.Secret)); err != nil {
 				return err
 			}
@@ -280,6 +310,11 @@ type Host struct {
 	AllowInsecure bool   `json:"allowInsecure"`
 	Enabled       bool   `json:"enabled"`
 	SortOrder     int    `json:"sortOrder"`
+
+	// Set for the automatic host of a node, when an inbound has no hosts.
+	auto        bool
+	nodeName    string
+	nodeCountry string
 }
 
 const hostSelect = `SELECT id, inbound_id, remark, address, port, sni, host_header, path, alpn, fingerprint, allow_insecure,
@@ -381,4 +416,60 @@ func (s *Service) DeleteHost(ctx context.Context, a *Actor, id int64) error {
 		}
 		return audit(ctx, tx, a, "host.delete", "host", id, remark, nil)
 	})
+}
+
+// AuditNodeAction records an action run on a node.
+func (s *Service) AuditNodeAction(ctx context.Context, a *Actor, id int64, action string) error {
+	return audit(ctx, s.DB, a, "node."+action, "node", id, "", nil)
+}
+
+// NodeSetup is what the panel shows after creating a node: the setup key and
+// the command that installs the node with it.
+type NodeSetup struct {
+	SetupKey string   `json:"setupKey"`
+	Command  string   `json:"command"`
+	PanelIPs []string `json:"panelIps"`
+}
+
+// InstallScriptURL is where the installer is downloaded from.
+const InstallScriptURL = "https://raw.githubusercontent.com/behzadtaghdisi/Asanspart/main/install.sh"
+
+// NodeSetup returns the setup key of a node the panel made, with the panel
+// addresses the node should accept. The key holds the node's private key and
+// secret, so only accounts that manage nodes see it.
+func (s *Service) NodeSetup(ctx context.Context, a *Actor, id int64) (*NodeSetup, error) {
+	if a.Scope(policy.NodesManage) == policy.ScopeNone {
+		return nil, errForbidden("you may not manage nodes")
+	}
+	var sealed *string
+	var port int
+	var sealedSecret string
+	err := s.DB.QueryRow(ctx, "SELECT identity, api_port, secret FROM nodes WHERE id = $1", id).Scan(&sealed, &port, &sealedSecret)
+	if errors.Is(err, pgx.ErrNoRows) {
+		return nil, errNotFound("node")
+	}
+	if err != nil {
+		return nil, err
+	}
+	if sealed == nil {
+		return nil, errInvalid("node", "not_managed", "this node was added with a key; reinstall it with \"New node\" to get a command")
+	}
+	plain, err := s.Box.Open(*sealed)
+	if err != nil {
+		return nil, err
+	}
+	var idn agent.Identity
+	if err := json.Unmarshal([]byte(plain), &idn); err != nil {
+		return nil, err
+	}
+	var ips []string
+	if s.PanelIPs != nil {
+		ips = s.PanelIPs(ctx)
+	}
+	key := nodeapi.Setup{Port: port, CertPEM: idn.CertPEM, KeyPEM: idn.KeyPEM, Secret: idn.Secret, PanelIPs: ips}.Encode()
+	if err := audit(ctx, s.DB, a, "node.setup_key", "node", id, "", nil); err != nil {
+		return nil, err
+	}
+	return &NodeSetup{SetupKey: key, PanelIPs: ips,
+		Command: "bash <(curl -fsSL " + InstallScriptURL + ") node --setup '" + key + "'"}, nil
 }

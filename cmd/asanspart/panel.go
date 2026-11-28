@@ -24,6 +24,7 @@ import (
 	"github.com/behzadtaghdisi/asanspart/internal/panel/api"
 	"github.com/behzadtaghdisi/asanspart/internal/panel/syncer"
 	"github.com/behzadtaghdisi/asanspart/internal/policy"
+	"github.com/behzadtaghdisi/asanspart/internal/sysinfo"
 	"github.com/behzadtaghdisi/asanspart/internal/tlsutil"
 )
 
@@ -39,6 +40,7 @@ func panelInit(args []string, stdout io.Writer) error {
 	subListen := fs.String("sub-listen", "", `extra address that serves only subscription links, such as ":8080"`)
 	subBase := fs.String("sub-base-url", "", `address subscription links are built from, such as "http://1.2.3.4:8080"`)
 	dataDir := fs.String("data-dir", "/var/lib/asanspart", "folder for certificates")
+	publicIP := fs.String("public-ip", "", "the address nodes see the panel connect from (empty: detect it)")
 	if err := fs.Parse(args); err != nil {
 		return err
 	}
@@ -70,6 +72,9 @@ func panelInit(args []string, stdout io.Writer) error {
 	}
 	if *subBase != "" {
 		c.SubBaseURL = *subBase
+	}
+	if *publicIP != "" {
+		c.PublicIP = *publicIP
 	}
 	if err := c.Save(*path); err != nil {
 		return err
@@ -147,8 +152,15 @@ func panelRun(args []string) error {
 		log.Warn("no owner account yet; create one with: asanspart admin create-owner -username NAME")
 	}
 
+	svc.PanelIPs = func(ctx context.Context) []string {
+		if c.PublicIP != "" {
+			return []string{c.PublicIP}
+		}
+		return sysinfo.PublicIPs(ctx)
+	}
+	sync := syncer.New(svc, log)
 	server := api.New(svc, api.Options{BasePath: c.BasePath, TrustProxy: c.TrustProxy, SubPath: c.SubPath,
-		SubTitle: c.SubTitle, SubBaseURL: c.SubBaseURL, SubPathAliases: c.SubPathAliases, Logger: log})
+		SubTitle: c.SubTitle, SubBaseURL: c.SubBaseURL, SubPathAliases: c.SubPathAliases, Nodes: sync, Logger: log})
 	newServer := func(addr string, h http.Handler) *http.Server {
 		return &http.Server{
 			Addr:              addr,
@@ -189,7 +201,7 @@ func panelRun(args []string) error {
 			errc <- sub.ListenAndServe()
 		}()
 	}
-	go syncer.New(svc, log).Run(ctx)
+	go sync.Run(ctx)
 
 	go func() {
 		log.Info("panel listening", "version", buildinfo.Version, "addr", c.Listen, "tls", tlsOn)
