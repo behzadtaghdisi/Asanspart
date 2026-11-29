@@ -1,11 +1,12 @@
-import { Badge, Box, Button, Card, Group, Modal, Pagination, ScrollArea, Select, Skeleton, Stack, Table, Text, TextInput } from '@mantine/core';
+import { Badge, Box, Button, Card, Checkbox, Group, Modal, Pagination, ScrollArea, Select, Skeleton, Stack, Table, Text, TextInput } from '@mantine/core';
 import { useDebouncedValue, useMediaQuery } from '@mantine/hooks';
 import { IconPlus, IconSearch, IconUsers, IconUsersPlus } from '@tabler/icons-react';
 import { keepPreviousData, useQuery } from '@tanstack/react-query';
-import { useState } from 'react';
+import { useEffect, useState } from 'react';
 import { useSearchParams } from 'react-router';
 import { Empty, PageHeader, StatusBadge, UsageBar } from '../components/ui';
 import { UserDrawer } from '../components/UserDrawer';
+import { BulkMenu, BulkModal, type BulkKind } from '../components/Bulk';
 import { StatusFilter, UserForm, createBody } from '../components/UserForm';
 import { get, post, qs } from '../lib/api';
 import { useCan } from '../lib/auth';
@@ -62,7 +63,28 @@ export default function Users() {
   });
 
   const pages = q.data ? Math.max(1, Math.ceil(q.data.total / PAGE)) : 1;
+  // Selection: chosen ids, or every user matching the filters.
+  const [picked, setPicked] = useState<number[]>([]);
+  const [allMatching, setAllMatching] = useState(false);
+  const pageIds = q.data?.items.map((u) => u.id) ?? [];
+  const pageAll = pageIds.length > 0 && pageIds.every((id) => picked.includes(id));
+  const toggle = (id: number) => {
+    setAllMatching(false);
+    setPicked((p) => (p.includes(id) ? p.filter((x) => x !== id) : [...p, id]));
+  };
+  const togglePage = () => {
+    setAllMatching(false);
+    setPicked((p) => (pageAll ? p.filter((x) => !pageIds.includes(x)) : [...new Set([...p, ...pageIds])]));
+  };
+  const selCount = allMatching ? (q.data?.total ?? 0) : picked.length;
+  const clearSel = () => {
+    setPicked([]);
+    setAllMatching(false);
+  };
+  useEffect(() => clearSel(), [debounced, status]);
   const narrow = useMediaQuery('(max-width: 48em)');
+  const canBulk = can('users.bulk');
+  const [bulk, setBulk] = useState<BulkKind | null>(null);
   const isOnline = (u: User) => !!u.lastOnlineAt && Date.now() - new Date(u.lastOnlineAt).getTime() < 90_000;
 
   return (
@@ -86,6 +108,25 @@ export default function Users() {
           )
         }
       />
+
+      {canBulk && selCount > 0 && (
+        <div className="bulk-bar">
+          <Group gap="sm" wrap="wrap">
+            <Badge size="lg" variant="filled">
+              {t(`${i.num(selCount)} انتخاب شده`, `${selCount} selected`)}
+            </Badge>
+            {!allMatching && q.data && pageAll && q.data.total > picked.length && (
+              <Button size="compact-sm" variant="subtle" onClick={() => setAllMatching(true)}>
+                {t(`انتخاب همه‌ی ${i.num(q.data.total)} کاربرِ این فیلتر`, `Select all ${q.data.total} matching users`)}
+              </Button>
+            )}
+            <Button size="compact-sm" variant="subtle" color="gray" onClick={clearSel}>
+              {t('لغو انتخاب', 'Clear')}
+            </Button>
+          </Group>
+          <BulkMenu onPick={setBulk} />
+        </div>
+      )}
 
       <Card className="glass table-card">
         <Group p="md" gap="sm" justify="space-between" wrap="wrap" style={{ borderBottom: '1px solid var(--asp-border)' }}>
@@ -135,7 +176,11 @@ export default function Users() {
         ) : q.data.items.length === 0 ? (
           <Empty
             title={debounced || status ? t('کاربری پیدا نشد', 'No users found') : t('هنوز کاربری نساخته‌ای', 'No users yet')}
-            hint={debounced || status ? t('فیلترها را عوض کن.', 'Try other filters.') : t('اولین کاربر را بساز و لینکش را بفرست.', 'Create your first user and send them the link.')}
+            hint={
+              debounced || status
+                ? t('فیلترها را عوض کن.', 'Try other filters.')
+                : t('اولین کاربر را بساز و لینکش را بفرست.', 'Create your first user and send them the link.')
+            }
             action={
               !debounced && !status && can('users.create') ? (
                 <Button variant="gradient" leftSection={<IconPlus size={17} />} onClick={() => setCreate('one')}>
@@ -149,15 +194,30 @@ export default function Users() {
             {q.data.items.map((u) => (
               <Box key={u.id} px="md" py="sm" className="row-click" onClick={() => setOpen(u.id)} style={{ borderBottom: '1px solid var(--asp-border)' }}>
                 <Group justify="space-between" mb={8} wrap="nowrap">
-                  <Text fw={700} size="sm" className="ltr" truncate>
-                    {u.username}
-                  </Text>
+                  <Group gap={10} wrap="nowrap" style={{ minWidth: 0 }}>
+                    {canBulk && (
+                      <Checkbox
+                        size="sm"
+                        checked={allMatching || picked.includes(u.id)}
+                        onClick={(e) => e.stopPropagation()}
+                        onChange={() => toggle(u.id)}
+                        aria-label="select"
+                      />
+                    )}
+                    <Text fw={700} size="sm" className="ltr" truncate>
+                      {u.username}
+                    </Text>
+                  </Group>
                   <StatusBadge status={u.status} online={isOnline(u)} />
                 </Group>
                 <UsageBar used={u.trafficUsedBytes} limit={u.trafficLimitBytes} />
                 <Group justify="space-between" mt={6}>
                   <Text size="xs" c="dimmed">
-                    {u.status === 'on_hold' ? t('در انتظار اولین اتصال', 'Waiting for first use') : u.expireAt ? i.left(u.expireAt) : t('بدون انقضا', 'No expiry')}
+                    {u.status === 'on_hold'
+                      ? t('در انتظار اولین اتصال', 'Waiting for first use')
+                      : u.expireAt
+                        ? i.left(u.expireAt)
+                        : t('بدون انقضا', 'No expiry')}
                   </Text>
                   <Text size="xs" c={isOnline(u) ? 'teal.4' : 'dimmed'}>
                     {isOnline(u) ? t('آنلاین', 'Online') : i.ago(u.lastOnlineAt)}
@@ -171,6 +231,17 @@ export default function Users() {
             <Table miw={860}>
               <Table.Thead>
                 <Table.Tr>
+                  {canBulk && (
+                    <Table.Th w={40}>
+                      <Checkbox
+                        size="sm"
+                        checked={allMatching || pageAll}
+                        indeterminate={!allMatching && !pageAll && pageIds.some((id) => picked.includes(id))}
+                        onChange={togglePage}
+                        aria-label="select page"
+                      />
+                    </Table.Th>
+                  )}
                   <Table.Th>{t('کاربر', 'User')}</Table.Th>
                   <Table.Th>{t('وضعیت', 'Status')}</Table.Th>
                   <Table.Th>{t('مصرف', 'Usage')}</Table.Th>
@@ -181,7 +252,17 @@ export default function Users() {
               </Table.Thead>
               <Table.Tbody>
                 {q.data.items.map((u) => (
-                  <Table.Tr key={u.id} className="row-click" onClick={() => setOpen(u.id)}>
+                  <Table.Tr
+                    key={u.id}
+                    className="row-click"
+                    onClick={() => setOpen(u.id)}
+                    bg={allMatching || picked.includes(u.id) ? 'var(--mantine-color-brand-light)' : undefined}
+                  >
+                    {canBulk && (
+                      <Table.Td onClick={(e) => e.stopPropagation()}>
+                        <Checkbox size="sm" checked={allMatching || picked.includes(u.id)} onChange={() => toggle(u.id)} aria-label="select" />
+                      </Table.Td>
+                    )}
                     <Table.Td>
                       <Text fw={700} size="sm" className="ltr">
                         {u.username}
@@ -256,7 +337,12 @@ export default function Users() {
         )}
       </Card>
 
-      <Modal opened={create !== null} onClose={() => setCreate(null)} title={create === 'batch' ? t('ساخت گروهی کاربر', 'Bulk create users') : t('کاربر جدید', 'New user')} size="lg">
+      <Modal
+        opened={create !== null}
+        onClose={() => setCreate(null)}
+        title={create === 'batch' ? t('ساخت گروهی کاربر', 'Bulk create users') : t('کاربر جدید', 'New user')}
+        size="lg"
+      >
         {create && (
           <UserForm
             batch={create === 'batch'}
@@ -269,6 +355,18 @@ export default function Users() {
       </Modal>
 
       <UserDrawer userId={open} onClose={() => setOpen(null)} />
+      {bulk && (
+        <BulkModal
+          action={bulk}
+          count={selCount}
+          target={allMatching ? { filter: { search: debounced, status } } : { ids: picked }}
+          onClose={() => setBulk(null)}
+          onDone={() => {
+            setBulk(null);
+            clearSel();
+          }}
+        />
+      )}
     </>
   );
 }

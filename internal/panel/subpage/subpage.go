@@ -59,6 +59,15 @@ type Data struct {
 	Links      []string
 	SupportURL string
 	WebPageURL string
+	// Daily is the user's traffic per day, oldest first, for the chart.
+	Daily []Day
+}
+
+// Day is one day of a user's traffic.
+type Day struct {
+	Day       string // 2006-01-02
+	UpBytes   int64
+	DownBytes int64
 }
 
 type link struct {
@@ -95,6 +104,10 @@ type view struct {
 	Platforms   []platform
 	NoteLines   []string
 	Nonce       string
+	Chart       template.HTML
+	ChartTotal  string
+	ChartFrom   string
+	ChartTo     string
 }
 
 var texts = map[string]map[string]string{
@@ -104,7 +117,7 @@ var texts = map[string]map[string]string{
 		"add": "افزودن", "download": "دانلود", "scan": "با برنامه اسکن کنید", "support": "پشتیبانی", "site": "وب‌سایت",
 		"hold": "مدت از اولین اتصال شروع می‌شود", "days": "روز", "left": "مانده", "ended": "تمام شده",
 		"active": "فعال", "on_hold": "در انتظار اولین اتصال", "limited": "حجم تمام شده", "expired": "منقضی شده", "disabled": "غیرفعال",
-		"link": "لینک اشتراک", "copyConfig": "کپی",
+		"link": "لینک اشتراک", "copyConfig": "کپی", "chart": "مصرف روزانه", "total": "مجموع", "down": "دانلود", "up": "آپلود",
 	},
 	"en": {
 		"usage": "Usage", "of": "of", "unlimited": "unlimited", "expiry": "Expires", "never": "No expiry",
@@ -112,7 +125,7 @@ var texts = map[string]map[string]string{
 		"add": "Add", "download": "Download", "scan": "Scan with your app", "support": "Support", "site": "Website",
 		"hold": "The time starts at your first connection", "days": "days", "left": "left", "ended": "ended",
 		"active": "Active", "on_hold": "Waiting for first use", "limited": "Traffic used up", "expired": "Expired", "disabled": "Disabled",
-		"link": "Subscription link", "copyConfig": "Copy",
+		"link": "Subscription link", "copyConfig": "Copy", "chart": "Daily usage", "total": "Total", "down": "Download", "up": "Upload",
 	},
 }
 
@@ -188,6 +201,7 @@ func Render(w http.ResponseWriter, d Data) error {
 			v.Left = v.T["ended"]
 		}
 	}
+	v.chart()
 	if code, err := qr.Encode(d.SubURL, qr.M); err == nil {
 		code.Scale = 8
 		v.QR = template.URL("data:image/png;base64," + base64.StdEncoding.EncodeToString(code.PNG()))
@@ -248,4 +262,59 @@ func Render(w http.ResponseWriter, d Data) error {
 // client app, which never ask for HTML.
 func WantsPage(r *http.Request) bool {
 	return strings.Contains(r.Header.Get("Accept"), "text/html")
+}
+
+// chart draws the daily usage as an SVG bar chart: download and upload
+// stacked, with a tooltip per day. It needs no script.
+func (v *view) chart() {
+	days := v.Daily
+	if len(days) == 0 {
+		return
+	}
+	var top, total int64
+	for _, d := range days {
+		top = max(top, d.UpBytes+d.DownBytes)
+		total += d.UpBytes + d.DownBytes
+	}
+	if total == 0 {
+		return
+	}
+	const w, h, gap = 300.0, 96.0, 4.0
+	bw := (w - gap*float64(len(days)-1)) / float64(len(days))
+	var b strings.Builder
+	fmt.Fprintf(&b, `<svg class="chart" viewBox="0 0 %.0f %.0f" preserveAspectRatio="none" role="img">`, w, h)
+	for i, d := range days {
+		x := float64(i) * (bw + gap)
+		if v.Dir == "rtl" {
+			x = w - x - bw
+		}
+		all := float64(d.UpBytes+d.DownBytes) / float64(top) * (h - 4)
+		down := float64(d.DownBytes) / float64(top) * (h - 4)
+		label := template.HTMLEscapeString(v.dayLabel(d.Day) + " · " + v.bytes(d.UpBytes+d.DownBytes))
+		fmt.Fprintf(&b, `<g><title>%s</title><rect class="bg" x="%.2f" y="0" width="%.2f" height="%.0f" rx="3"/>`, label, x, bw, h)
+		if all > 0 {
+			all = max(all, 2)
+			fmt.Fprintf(&b, `<rect class="up" x="%.2f" y="%.2f" width="%.2f" height="%.2f" rx="3"/>`, x, h-all, bw, all)
+			if down > 0 {
+				fmt.Fprintf(&b, `<rect class="down" x="%.2f" y="%.2f" width="%.2f" height="%.2f" rx="3"/>`, x, h-down, bw, max(down, 1))
+			}
+		}
+		b.WriteString(`</g>`)
+	}
+	b.WriteString(`</svg>`)
+	v.Chart = template.HTML(b.String()) //nolint:gosec // built from numbers and escaped labels
+	v.ChartTotal = v.bytes(total)
+	v.ChartFrom, v.ChartTo = v.dayLabel(days[0].Day), v.dayLabel(days[len(days)-1].Day)
+}
+
+func (v *view) dayLabel(day string) string {
+	t, err := time.Parse("2006-01-02", day)
+	if err != nil {
+		return day
+	}
+	if v.Lang == "fa" {
+		j := jalali.FromTime(t)
+		return v.num(fmt.Sprint(j.Day)) + " " + faMonths[j.Month-1]
+	}
+	return t.Format("2 Jan")
 }

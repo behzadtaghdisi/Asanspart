@@ -7,14 +7,17 @@
 package certs
 
 import (
+	"bytes"
 	"context"
 	"crypto"
 	"crypto/ecdsa"
 	"crypto/elliptic"
 	"crypto/rand"
+	"crypto/sha256"
 	"crypto/tls"
 	"crypto/x509"
 	"crypto/x509/pkix"
+	"encoding/hex"
 	"encoding/pem"
 	"errors"
 	"fmt"
@@ -207,6 +210,9 @@ type Info struct {
 	Domains  []string
 	NotAfter time.Time
 	Issuer   string
+	// SHA256 is the hex SHA-256 of the leaf certificate, as clients pin it.
+	SHA256     string
+	SelfSigned bool
 }
 
 // Inspect reads a PEM certificate chain and key.
@@ -231,7 +237,10 @@ func Inspect(certPEM, keyPEM string) (Info, error) {
 	if len(domains) == 0 && leaf.Subject.CommonName != "" {
 		domains = []string{leaf.Subject.CommonName}
 	}
-	return Info{Domains: domains, NotAfter: leaf.NotAfter, Issuer: leaf.Issuer.CommonName}, nil
+	sum := sha256.Sum256(leaf.Raw)
+	self := leaf.CheckSignatureFrom(leaf) == nil && bytes.Equal(leaf.RawIssuer, leaf.RawSubject)
+	return Info{Domains: domains, NotAfter: leaf.NotAfter, Issuer: leaf.Issuer.CommonName, SHA256: hex.EncodeToString(sum[:]),
+		SelfSigned: self}, nil
 }
 
 // SelfSigned makes a certificate for names (domains or IPs) valid for ten

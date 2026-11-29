@@ -5,6 +5,9 @@ import (
 	"encoding/json"
 	"errors"
 	"math"
+	"net"
+	"strconv"
+	"strings"
 	"time"
 
 	"github.com/jackc/pgx/v5"
@@ -126,4 +129,57 @@ type UserConnection struct {
 	NodeID   int64    `json:"nodeId"`
 	NodeName string   `json:"nodeName,omitempty"`
 	IPs      []string `json:"ips"`
+}
+
+// ListenerSettings override the subscription listener of the config file;
+// they take effect when the panel starts. Nil keeps the config file's value.
+type ListenerSettings struct {
+	// SubListen is the address of the separate subscription listener, such
+	// as ":2096"; empty turns it off.
+	SubListen *string `json:"subListen,omitempty"`
+	// SubBaseURL is the public address links are built from, such as
+	// "https://sub.example.com:2096"; empty builds them from the request.
+	SubBaseURL *string `json:"subBaseUrl,omitempty"`
+}
+
+const listenerSettingsKey = "listeners"
+
+// ListenerSettings returns the saved listener settings.
+func (s *Service) ListenerSettings(ctx context.Context) (ListenerSettings, error) {
+	var v ListenerSettings
+	return v, s.loadSetting(ctx, listenerSettingsKey, &v)
+}
+
+// SaveListenerSettings checks and stores the listener settings; panelListen
+// is the panel's own address, which the subscription listener must not use.
+func (s *Service) SaveListenerSettings(ctx context.Context, a *Actor, in ListenerSettings, panelListen string) (ListenerSettings, error) {
+	if !a.Owner {
+		return in, errForbidden("only the owner may change the panel's addresses")
+	}
+	if in.SubListen != nil {
+		v := strings.TrimSpace(*in.SubListen)
+		if v != "" {
+			if !strings.Contains(v, ":") {
+				v = ":" + v
+			}
+			host, port, err := net.SplitHostPort(v)
+			p, perr := strconv.Atoi(port)
+			if err != nil || perr != nil || p < 1 || p > 65535 {
+				return in, errInvalid("subListen", "invalid", "use a port such as 2096, or an address such as 0.0.0.0:2096")
+			}
+			if _, pp, err := net.SplitHostPort(panelListen); err == nil && pp == port {
+				return in, errInvalid("subListen", "taken", "the panel itself uses this port")
+			}
+			v = net.JoinHostPort(host, port)
+		}
+		in.SubListen = &v
+	}
+	if in.SubBaseURL != nil {
+		v := strings.TrimRight(strings.TrimSpace(*in.SubBaseURL), "/")
+		if v != "" && !strings.HasPrefix(v, "http://") && !strings.HasPrefix(v, "https://") {
+			return in, errInvalid("subBaseUrl", "invalid", "the address must start with https:// or http://")
+		}
+		in.SubBaseURL = &v
+	}
+	return in, s.storeSetting(ctx, a, listenerSettingsKey, "settings.listeners", in)
 }

@@ -304,6 +304,7 @@ export interface SubSettings {
   pageLang: 'fa' | 'en';
   remarkPrefix: string;
   remarkTemplate: string;
+  requireHwid?: boolean;
 }
 
 export interface Dashboard {
@@ -339,6 +340,8 @@ export interface TemplateVariable {
   en: string;
   example: string;
   perLink?: boolean;
+  emoji: string;
+  group: string;
 }
 
 export interface PsiphonStatus {
@@ -366,6 +369,8 @@ export interface Certificate {
   issuedAt?: string;
   createdAt: string;
   usedBy: string[];
+  sha256?: string;
+  selfSigned: boolean;
 }
 
 export interface TLSInfo {
@@ -383,4 +388,16 @@ export interface UserConnection {
 
 export interface LimitSettings {
   exact: boolean;
+}
+
+export interface Device {
+  id: number;
+  hwid: string;
+  platform: string;
+  osVersion: string;
+  model: string;
+  userAgent: string;
+  ip: string;
+  firstSeen: string;
+  lastSeen: string;
 }

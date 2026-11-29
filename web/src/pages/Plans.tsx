@@ -39,7 +39,14 @@ export default function Plans() {
         <Skeleton h={180} radius="lg" />
       ) : q.data.length === 0 ? (
         <Card>
-          <Empty icon={<IconPackage size={28} />} title={t('پلنی نیست', 'No plans')} hint={t('با پلن، ساخت کاربر یک کلیک می‌شود و نماینده‌ها را می‌توانی به پلن‌ها محدود کنی.', 'Plans make user creation one click, and you can limit resellers to them.')} />
+          <Empty
+            icon={<IconPackage size={28} />}
+            title={t('پلنی نیست', 'No plans')}
+            hint={t(
+              'با پلن، ساخت کاربر یک کلیک می‌شود و نماینده‌ها را می‌توانی به پلن‌ها محدود کنی.',
+              'Plans make user creation one click, and you can limit resellers to them.',
+            )}
+          />
         </Card>
       ) : (
         <SimpleGrid cols={{ base: 1, sm: 2, xl: 3 }}>
@@ -72,7 +79,11 @@ export default function Plans() {
                         onClick={() =>
                           modals.openConfirmModal({
                             title: t('حذف پلن', 'Delete plan'),
-                            children: <Text size="sm">{t(`«${p.name}» حذف شود؟ کاربرهای فعلی تغییری نمی‌کنند.`, `Delete “${p.name}”? Existing users keep their settings.`)}</Text>,
+                            children: (
+                              <Text size="sm">
+                                {t(`«${p.name}» حذف شود؟ کاربرهای فعلی تغییری نمی‌کنند.`, `Delete “${p.name}”? Existing users keep their settings.`)}
+                              </Text>
+                            ),
                             confirmProps: { color: 'red' },
                             onConfirm: () => remove.mutate(p.id),
                           })
@@ -182,12 +193,25 @@ function PlanModal({ plan, onClose }: { plan?: Plan; onClose: () => void }) {
         }}
       >
         <Stack>
-          <TextInput label={t('نام', 'Name')} required value={v.name} onChange={(e) => setV({ ...v, name: e.currentTarget.value })} error={fe('name')} data-autofocus />
+          <TextInput
+            label={t('نام', 'Name')}
+            required
+            value={v.name}
+            onChange={(e) => setV({ ...v, name: e.currentTarget.value })}
+            error={fe('name')}
+            data-autofocus
+          />
           <SimpleGrid cols={{ base: 1, xs: 2 }}>
-            <GBInput label={t('حجم', 'Traffic')} description={t('صفر = نامحدود', '0 = unlimited')} value={v.trafficLimitBytes} onChange={(b) => setV({ ...v, trafficLimitBytes: b })} error={fe('trafficLimitBytes')} />
+            <GBInput
+              label={t('حجم', 'Traffic')}
+              description={t('صفر = نامحدود', '0 = unlimited')}
+              value={v.trafficLimitBytes}
+              onChange={(b) => setV({ ...v, trafficLimitBytes: b })}
+              error={fe('trafficLimitBytes')}
+            />
             {n('durationDays', t('مدت', 'Duration'), t(' روز', ' days'))}
-            {n('deviceLimit', t('دستگاه', 'Devices'))}
-            {n('ipLimit', 'IP')}
+            {n('deviceLimit', t('حد دستگاه (برنامه)', 'Device limit (apps)'))}
+            {n('ipLimit', t('اتصال هم‌زمان (IP)', 'Simultaneous IPs'))}
             {n('speedDownMbps', t('سرعت دانلود', 'Download speed'), ' Mbps')}
             {n('speedUpMbps', t('سرعت آپلود', 'Upload speed'), ' Mbps')}
             <Select
@@ -198,7 +222,12 @@ function PlanModal({ plan, onClose }: { plan?: Plan; onClose: () => void }) {
               onChange={(x) => setV({ ...v, resetStrategy: x ?? 'never' })}
             />
             {v.resetStrategy === 'every_n_days' ? (
-              <NumberInput label={t('هر چند روز', 'Every (days)')} min={1} value={v.resetIntervalDays} onChange={(x) => setV({ ...v, resetIntervalDays: Number(x) || 1 })} />
+              <NumberInput
+                label={t('هر چند روز', 'Every (days)')}
+                min={1}
+                value={v.resetIntervalDays}
+                onChange={(x) => setV({ ...v, resetIntervalDays: Number(x) || 1 })}
+              />
             ) : (
               n('sortOrder', t('ترتیب', 'Order'))
             )}
@@ -211,7 +240,11 @@ function PlanModal({ plan, onClose }: { plan?: Plan; onClose: () => void }) {
           />
           <TextInput label={t('یادداشت', 'Note')} value={v.note} onChange={(e) => setV({ ...v, note: e.currentTarget.value })} />
           <Group>
-            <Switch label={t('شروع از اولین اتصال', 'Start on first use')} checked={v.startOnFirstUse} onChange={(e) => setV({ ...v, startOnFirstUse: e.currentTarget.checked })} />
+            <Switch
+              label={t('شروع از اولین اتصال', 'Start on first use')}
+              checked={v.startOnFirstUse}
+              onChange={(e) => setV({ ...v, startOnFirstUse: e.currentTarget.checked })}
+            />
             <Switch label={t('قابل انتخاب', 'Available')} checked={v.available} onChange={(e) => setV({ ...v, available: e.currentTarget.checked })} />
           </Group>
           <Group justify="flex-end">

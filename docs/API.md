@@ -111,6 +111,7 @@ curl -s -H "Authorization: Bearer $TOKEN" "$BASE/users?status=active&sort=expire
 | `GET /api/outbounds/psiphon` · `POST /api/outbounds/psiphon` | کشورها؛ `{countries: ["US","DE"]}` ← `{outbounds}` |
 | `GET /api/certificates` · `POST /api/certificates` | فهرست؛ `{method: http\|dns-cloudflare\|upload\|self-signed, domains, nodeId, email, token, certPem, keyPem, name}` |
 | `PATCH /api/certificates/{id}` · `POST /api/certificates/{id}/renew` · `DELETE /api/certificates/{id}` | نام و تمدید خودکار؛ صدور دوباره؛ حذف (اگر استفاده نشده) |
+| `GET/PUT /api/settings/listeners` | `{subListen: ":2096", subBaseUrl}` (فقط مالک)؛ با ری‌استارت اعمال می‌شود |
 | `GET/PUT /api/settings/tls` | `{panelCertId, subCertId}`؛ پاسخ PUT در `restartNeeded` می‌گوید ری‌استارت لازم است یا نه |
 | `POST /api/system/restart` | فقط مالک: پنل خارج می‌شود و systemd دوباره اجرایش می‌کند |
 | `GET/PUT /api/settings/subscription` | `{title, updateHours, announce, announceAsConfig, supportUrl, webPageUrl, page, pageNote, pageLang, remarkPrefix}` |
@@ -127,6 +128,11 @@ curl -s -H "Authorization: Bearer $TOKEN" "$BASE/users?status=active&sort=expire
 | `POST /api/users/{id}/extend` | `{days, trafficBytes, resetUsed}` |
 | `POST /api/users/{id}/reset` | صفر کردن حجم مصرفی |
 | `POST /api/users/{id}/revoke` | لینک سابسکریپشن و رمزهای جدید |
+
+هر کاربر در پاسخ‌ها لینک کامل اشتراکش را در `subscriptionUrl` دارد.
+| `POST /api/users/bulk-action` | `{ids}` یا `{filter: {search, status, …}}` با `action`: `add_days` (`days`، منفی برای کم کردن)، `add_traffic` (`trafficBytes`)، `add_group`/`remove_group` (`groupId`)، `ip_limit`/`device_limit` (`value`)، `speed` (`value` دانلود، `upValue` آپلود به Mbps)، `enable`، `disable`، `reset`، `revoke`، `delete` ← `{done, skipped, failed}` |
+| `GET /api/users/{id}/usage?days=14` | مصرف روزانه (`daily`) و به تفکیک نود (`nodes`) |
+| `GET /api/users/{id}/devices` · `DELETE /api/users/{id}/devices/{deviceId یا all}` | دستگاه‌های ثبت‌شده برای حد دستگاه؛ آزاد کردن |
 | `GET /api/users/{id}/connections` | اتصال‌های الان: `[{nodeId, nodeName, ips}]`. کاربر `ipLimitHits` و `ipLimitHitAt` هم دارد |
 
 **روش‌های ریست** (`resetStrategy`): `never`، `day`، `week`، `month`، `month_rolling`، `year`، `every_n_days` (با `resetIntervalDays`)، `jalali_month` و `jalali_year`. پاسخ کاربر زمان ریست بعدی را در `nextResetAt` دارد.

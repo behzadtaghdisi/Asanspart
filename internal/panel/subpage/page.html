@@ -24,6 +24,16 @@ body {
   background-size: auto, auto, 56px 56px, 56px 56px; background-attachment: fixed; min-height: 100vh;
   -webkit-font-smoothing: antialiased; line-height: 1.6;
 }
+.chart { width: 100%; height: 110px; display: block; margin-top: 6px; }
+.chart .bg { fill: var(--track); opacity: .55; }
+.chart .up { fill: #2dd4bf; }
+.chart .down { fill: var(--accent); }
+.chart g:hover rect { opacity: .85; }
+.chart-head { display: flex; align-items: baseline; justify-content: space-between; gap: 8px; }
+.chart-head h2 { margin: 0; }
+.chart-foot { display: flex; justify-content: space-between; align-items: center; font-size: 12px; color: var(--muted); margin-top: 6px; }
+.legend i { display: inline-block; width: 9px; height: 9px; border-radius: 3px; margin-inline: 6px 4px; vertical-align: middle; }
+.legend .ld { background: var(--accent); } .legend .lu { background: #2dd4bf; }
 .wrap { max-width: 560px; margin: 0 auto; padding: 28px 16px 48px; }
 .card { background: var(--surface); border: 1px solid var(--border); border-radius: 20px; padding: 20px; margin-bottom: 14px; backdrop-filter: blur(14px); -webkit-backdrop-filter: blur(14px); }
 .hero { background: linear-gradient(135deg, rgba(193, 239, 51, .10), transparent 55%), var(--surface); border-color: rgba(193, 239, 51, .28); }
@@ -98,6 +108,14 @@ h2 { font-size: 16px; margin: 0 0 12px; font-weight: 800; }
       <div class="stat"><span class="label">&nbsp;</span><b>{{if .Left}}{{.Left}}{{else}}—{{end}}</b></div>
     </div>
   </div>
+
+  {{if .Chart}}
+  <div class="card">
+    <div class="chart-head"><h2>{{index .T "chart"}}</h2><span class="label">{{index .T "total"}}: <b>{{.ChartTotal}}</b></span></div>
+    {{.Chart}}
+    <div class="chart-foot"><span>{{.ChartFrom}}</span><span class="legend"><i class="ld"></i>{{index .T "down"}} <i class="lu"></i>{{index .T "up"}}</span><span>{{.ChartTo}}</span></div>
+  </div>
+  {{end}}
 
   {{if .Blocked}}<div class="card notice bad">{{.Blocked}}</div>{{end}}
   {{if .Announce}}<div class="card notice ann">📣 {{.Announce}}</div>{{end}}

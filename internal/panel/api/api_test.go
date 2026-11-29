@@ -5,6 +5,7 @@ import (
 	"context"
 	"encoding/base64"
 	"encoding/json"
+	"fmt"
 	"io"
 	"io/fs"
 	"net/http"
@@ -497,5 +498,47 @@ func TestSubscriptionSettingsAndPage(t *testing.T) {
 	// The alias path serves the same subscription, for links from another panel.
 	if res, _ := get("/api/sub/"+token, ""); res.StatusCode != 200 || res.Header.Get("Subscription-Userinfo") == "" {
 		t.Fatalf("alias %d", res.StatusCode)
+	}
+
+	// Device limit: two devices, by the id apps send in x-hwid.
+	status, body = c.do("GET", base+"/api/users?search=pageuser", nil, false)
+	expect(t, status, body, http.StatusOK, "")
+	uid := body["items"].([]any)[0].(map[string]any)["id"].(float64)
+	status, body = c.do("PATCH", base+fmt.Sprintf("/api/users/%d", int(uid)), map[string]any{"deviceLimit": 2}, true)
+	expect(t, status, body, http.StatusOK, "")
+	fetch := func(hwid string) string {
+		req, _ := http.NewRequest("GET", srv.URL+"/sub/"+token, nil)
+		if hwid != "" {
+			req.Header.Set("X-Hwid", hwid)
+			req.Header.Set("X-Device-Os", "Android")
+		}
+		res, err := http.DefaultClient.Do(req)
+		if err != nil {
+			t.Fatal(err)
+		}
+		defer res.Body.Close()
+		b, _ := io.ReadAll(res.Body)
+		d, _ := base64.StdEncoding.DecodeString(string(b))
+		return string(d)
+	}
+	limitReached := "%F0%9F%93%B5" // 📵
+	if strings.Contains(fetch("phone-1"), limitReached) || strings.Contains(fetch("phone-2"), limitReached) || strings.Contains(fetch("phone-1"), limitReached) {
+		t.Fatal("a device within the limit was refused")
+	}
+	if !strings.Contains(fetch("tablet"), limitReached) {
+		t.Fatal("a third device got the configs")
+	}
+	if strings.Contains(fetch(""), limitReached) {
+		t.Fatal("an app without a device id was refused although the setting allows it")
+	}
+	status, body = c.do("GET", base+fmt.Sprintf("/api/users/%d/devices", int(uid)), nil, false)
+	devs, _ := body["items"].([]any)
+	if status != http.StatusOK || len(devs) != 2 {
+		t.Fatalf("devices %d %v", status, devs)
+	}
+	status, body = c.do("DELETE", base+fmt.Sprintf("/api/users/%d/devices/all", int(uid)), nil, true)
+	expect(t, status, body, http.StatusNoContent, "")
+	if strings.Contains(fetch("tablet"), limitReached) {
+		t.Fatal("a freed place was not given to a new device")
 	}
 }

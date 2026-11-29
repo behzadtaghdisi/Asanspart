@@ -64,7 +64,9 @@ type Options struct {
 	// address, empty when there is none.
 	PanelTLS, SubTLS bool
 	SubListen        string
-	Logger           *slog.Logger
+	// PanelListen is the panel's own address.
+	PanelListen string
+	Logger      *slog.Logger
 }
 
 // NodeActions is what the syncer offers the API.
@@ -228,6 +230,35 @@ func (s *Server) routes() {
 	m.HandleFunc("POST /api/users/batch", s.authed(s.createUsers))
 	m.HandleFunc("GET /api/users/{id}", s.authed(s.getUser))
 	m.HandleFunc("GET /api/users/{id}/connections", s.authed(s.userConnections))
+	m.HandleFunc("GET /api/users/{id}/usage", s.authed(func(r *http.Request, a *core.Actor) (any, error) {
+		id, err := pathID(r)
+		if err != nil {
+			return nil, err
+		}
+		return s.svc.UserUsageFor(r.Context(), a, id, queryInt(r, "days"))
+	}))
+	m.HandleFunc("POST /api/users/bulk-action", s.authed(func(r *http.Request, a *core.Actor) (any, error) {
+		var in core.BulkAction
+		if err := decode(r, &in); err != nil {
+			return nil, err
+		}
+		return s.svc.BulkUsers(r.Context(), a, in)
+	}))
+	m.HandleFunc("GET /api/users/{id}/devices", s.authed(func(r *http.Request, a *core.Actor) (any, error) {
+		id, err := pathID(r)
+		if err != nil {
+			return nil, err
+		}
+		return s.svc.UserDevices(r.Context(), a, id)
+	}))
+	m.HandleFunc("DELETE /api/users/{id}/devices/{device}", s.authed(func(r *http.Request, a *core.Actor) (any, error) {
+		id, err := pathID(r)
+		if err != nil {
+			return nil, err
+		}
+		dev, _ := strconv.ParseInt(r.PathValue("device"), 10, 64) // "all" is 0: every device
+		return nil, s.svc.DeleteUserDevice(r.Context(), a, id, dev)
+	}))
 	m.HandleFunc("PATCH /api/users/{id}", s.authed(s.updateUser))
 	m.HandleFunc("DELETE /api/users/{id}", s.authed(s.deleteUser))
 	m.HandleFunc("POST /api/users/{id}/extend", s.authed(s.extendUser))

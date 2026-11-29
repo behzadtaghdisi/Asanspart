@@ -37,6 +37,9 @@ type SubSettings struct {
 	// RemarkTemplate names the configs of inbounds without hosts, with
 	// placeholders such as {{FLAG}} {{NODE}} {{INBOUND}}.
 	RemarkTemplate string `json:"remarkTemplate"`
+	// RequireHWID refuses users with a device limit when their app sends no
+	// device id (x-hwid). Off, such apps are let through uncounted.
+	RequireHWID bool `json:"requireHwid"`
 }
 
 // DefaultRemarkTemplate names configs when no template is set.

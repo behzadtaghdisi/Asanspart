@@ -16,6 +16,11 @@ type TemplateVariable struct {
 	FA      string `json:"fa"`
 	EN      string `json:"en"`
 	Example string `json:"example"`
+	// Emoji marks the variable in the picker and goes before it when
+	// inserted with one.
+	Emoji string `json:"emoji"`
+	// Group sorts the picker: user, time, traffic or config.
+	Group string `json:"group"`
 	// PerLink is true for values that differ between a user's configs, such
 	// as the node; they work in config names only.
 	PerLink bool `json:"perLink,omitempty"`
@@ -23,40 +28,40 @@ type TemplateVariable struct {
 
 // TemplateVariables lists every placeholder the panel fills in.
 var TemplateVariables = []TemplateVariable{
-	{Name: "USERNAME", FA: "نام کاربری", EN: "Username", Example: "ali"},
-	{Name: "STATUS", FA: "وضعیت (انگلیسی)", EN: "Status", Example: "active"},
-	{Name: "STATUS_FA", FA: "وضعیت (فارسی)", EN: "Status in Persian", Example: "فعال"},
-	{Name: "DAYS_LEFT", FA: "روزهای باقی‌مانده", EN: "Days left", Example: "23"},
-	{Name: "EXPIRE_DATE", FA: "تاریخ انقضا (شمسی)", EN: "Expiry date (Jalali)", Example: "1405/10/12"},
-	{Name: "EXPIRE_DATE_EN", FA: "تاریخ انقضا (میلادی)", EN: "Expiry date", Example: "2027-01-02"},
-	{Name: "EXPIRE_UNIX", FA: "زمان انقضا (یونیکس)", EN: "Expiry as Unix time", Example: "1798380000"},
-	{Name: "TRAFFIC_USED", FA: "حجم مصرف‌شده", EN: "Traffic used", Example: "12.5 GB"},
-	{Name: "TRAFFIC_LEFT", FA: "حجم باقی‌مانده", EN: "Traffic left", Example: "37.5 GB"},
-	{Name: "TOTAL_TRAFFIC", FA: "کل حجم", EN: "Total traffic", Example: "50 GB"},
-	{Name: "TRAFFIC_USED_BYTES", FA: "مصرف به بایت", EN: "Used, in bytes", Example: "13421772800"},
-	{Name: "TRAFFIC_LEFT_BYTES", FA: "باقی‌مانده به بایت", EN: "Left, in bytes", Example: "40265318400"},
-	{Name: "TOTAL_TRAFFIC_BYTES", FA: "کل حجم به بایت", EN: "Total, in bytes", Example: "53687091200"},
-	{Name: "LIFETIME_USED", FA: "مصرف کل از ابتدا", EN: "Lifetime usage", Example: "320 GB"},
-	{Name: "LIFETIME_USED_BYTES", FA: "مصرف کل به بایت", EN: "Lifetime usage, in bytes", Example: "343597383680"},
-	{Name: "RESET_STRATEGY", FA: "روش ریست حجم", EN: "Reset strategy", Example: "jalali_month"},
-	{Name: "NEXT_RESET_DATE", FA: "تاریخ ریست بعدی (شمسی)", EN: "Next reset (Jalali)", Example: "1405/11/01"},
-	{Name: "NEXT_RESET_UNIX", FA: "ریست بعدی (یونیکس)", EN: "Next reset as Unix time", Example: "1800000000"},
-	{Name: "LAST_RESET_DATE", FA: "تاریخ آخرین ریست (شمسی)", EN: "Last reset (Jalali)", Example: "1405/10/01"},
-	{Name: "CREATED_AT_UNIX", FA: "زمان ساخت (یونیکس)", EN: "Created, Unix time", Example: "1790000000"},
-	{Name: "DEVICE_LIMIT", FA: "تعداد دستگاه مجاز", EN: "Device limit", Example: "2"},
-	{Name: "EMAIL", FA: "ایمیل", EN: "Email", Example: "ali@example.com"},
-	{Name: "TELEGRAM_ID", FA: "آیدی تلگرام", EN: "Telegram ID", Example: "123456789"},
-	{Name: "NOTE", FA: "یادداشت کاربر", EN: "User note", Example: "VIP"},
-	{Name: "ID", FA: "شناسه‌ی کاربر", EN: "User ID", Example: "42"},
-	{Name: "SHORT_UUID", FA: "توکن اشتراک", EN: "Subscription token", Example: "aB3dE5fG7hJ9kL1m"},
-	{Name: "SUBSCRIPTION_URL", FA: "لینک اشتراک", EN: "Subscription link", Example: "https://sub.example.com/sub/aB3d…"},
-	{Name: "NODE", FA: "نام نود", EN: "Node name", Example: "Germany 1", PerLink: true},
-	{Name: "INBOUND", FA: "نام اینباند", EN: "Inbound tag", Example: "vless-reality", PerLink: true},
-	{Name: "PROTOCOL", FA: "پروتکل", EN: "Protocol", Example: "vless", PerLink: true},
-	{Name: "TRANSPORT", FA: "انتقال", EN: "Transport", Example: "xhttp", PerLink: true},
-	{Name: "SECURITY", FA: "امنیت", EN: "Security", Example: "reality", PerLink: true},
-	{Name: "COUNTRY", FA: "کد کشور نود", EN: "Node country code", Example: "DE", PerLink: true},
-	{Name: "FLAG", FA: "پرچم کشور نود", EN: "Node country flag", Example: "🇩🇪", PerLink: true},
+	{Name: "USERNAME", FA: "نام کاربری", EN: "Username", Emoji: "👤", Group: "user", Example: "ali"},
+	{Name: "STATUS", FA: "وضعیت (انگلیسی)", EN: "Status", Emoji: "🟢", Group: "user", Example: "active"},
+	{Name: "STATUS_FA", FA: "وضعیت (فارسی)", EN: "Status in Persian", Emoji: "🟢", Group: "user", Example: "فعال"},
+	{Name: "DAYS_LEFT", FA: "روزهای باقی‌مانده", EN: "Days left", Emoji: "⏳", Group: "time", Example: "23"},
+	{Name: "EXPIRE_DATE", FA: "تاریخ انقضا (شمسی)", EN: "Expiry date (Jalali)", Emoji: "📅", Group: "time", Example: "1405/10/12"},
+	{Name: "EXPIRE_DATE_EN", FA: "تاریخ انقضا (میلادی)", EN: "Expiry date", Emoji: "📅", Group: "time", Example: "2027-01-02"},
+	{Name: "EXPIRE_UNIX", FA: "زمان انقضا (یونیکس)", EN: "Expiry as Unix time", Emoji: "🕒", Group: "time", Example: "1798380000"},
+	{Name: "TRAFFIC_USED", FA: "حجم مصرف‌شده", EN: "Traffic used", Emoji: "📈", Group: "traffic", Example: "12.5 GB"},
+	{Name: "TRAFFIC_LEFT", FA: "حجم باقی‌مانده", EN: "Traffic left", Emoji: "📊", Group: "traffic", Example: "37.5 GB"},
+	{Name: "TOTAL_TRAFFIC", FA: "کل حجم", EN: "Total traffic", Emoji: "💾", Group: "traffic", Example: "50 GB"},
+	{Name: "TRAFFIC_USED_BYTES", FA: "مصرف به بایت", EN: "Used, in bytes", Emoji: "📈", Group: "traffic", Example: "13421772800"},
+	{Name: "TRAFFIC_LEFT_BYTES", FA: "باقی‌مانده به بایت", EN: "Left, in bytes", Emoji: "📊", Group: "traffic", Example: "40265318400"},
+	{Name: "TOTAL_TRAFFIC_BYTES", FA: "کل حجم به بایت", EN: "Total, in bytes", Emoji: "💾", Group: "traffic", Example: "53687091200"},
+	{Name: "LIFETIME_USED", FA: "مصرف کل از ابتدا", EN: "Lifetime usage", Emoji: "♾️", Group: "traffic", Example: "320 GB"},
+	{Name: "LIFETIME_USED_BYTES", FA: "مصرف کل به بایت", EN: "Lifetime usage, in bytes", Emoji: "♾️", Group: "traffic", Example: "343597383680"},
+	{Name: "RESET_STRATEGY", FA: "روش ریست حجم", EN: "Reset strategy", Emoji: "🔁", Group: "traffic", Example: "jalali_month"},
+	{Name: "NEXT_RESET_DATE", FA: "تاریخ ریست بعدی (شمسی)", EN: "Next reset (Jalali)", Emoji: "🔄", Group: "time", Example: "1405/11/01"},
+	{Name: "NEXT_RESET_UNIX", FA: "ریست بعدی (یونیکس)", EN: "Next reset as Unix time", Emoji: "🔄", Group: "time", Example: "1800000000"},
+	{Name: "LAST_RESET_DATE", FA: "تاریخ آخرین ریست (شمسی)", EN: "Last reset (Jalali)", Emoji: "↩️", Group: "time", Example: "1405/10/01"},
+	{Name: "CREATED_AT_UNIX", FA: "زمان ساخت (یونیکس)", EN: "Created, Unix time", Emoji: "🗓️", Group: "time", Example: "1790000000"},
+	{Name: "DEVICE_LIMIT", FA: "تعداد دستگاه مجاز", EN: "Device limit", Emoji: "📱", Group: "user", Example: "2"},
+	{Name: "EMAIL", FA: "ایمیل", EN: "Email", Emoji: "📧", Group: "user", Example: "ali@example.com"},
+	{Name: "TELEGRAM_ID", FA: "آیدی تلگرام", EN: "Telegram ID", Emoji: "✈️", Group: "user", Example: "123456789"},
+	{Name: "NOTE", FA: "یادداشت کاربر", EN: "User note", Emoji: "📝", Group: "user", Example: "VIP"},
+	{Name: "ID", FA: "شناسه‌ی کاربر", EN: "User ID", Emoji: "🆔", Group: "user", Example: "42"},
+	{Name: "SHORT_UUID", FA: "توکن اشتراک", EN: "Subscription token", Emoji: "🔑", Group: "user", Example: "aB3dE5fG7hJ9kL1m"},
+	{Name: "SUBSCRIPTION_URL", FA: "لینک اشتراک", EN: "Subscription link", Emoji: "🔗", Group: "user", Example: "https://sub.example.com/sub/aB3d…"},
+	{Name: "NODE", FA: "نام نود", EN: "Node name", Emoji: "🖥️", Group: "config", Example: "Germany 1", PerLink: true},
+	{Name: "INBOUND", FA: "نام اینباند", EN: "Inbound tag", Emoji: "🚪", Group: "config", Example: "vless-reality", PerLink: true},
+	{Name: "PROTOCOL", FA: "پروتکل", EN: "Protocol", Emoji: "🧬", Group: "config", Example: "vless", PerLink: true},
+	{Name: "TRANSPORT", FA: "انتقال", EN: "Transport", Emoji: "🛣️", Group: "config", Example: "xhttp", PerLink: true},
+	{Name: "SECURITY", FA: "امنیت", EN: "Security", Emoji: "🔒", Group: "config", Example: "reality", PerLink: true},
+	{Name: "COUNTRY", FA: "کد کشور نود", EN: "Node country code", Emoji: "🌍", Group: "config", Example: "DE", PerLink: true},
+	{Name: "FLAG", FA: "پرچم کشور نود", EN: "Node country flag", Emoji: "🏳️", Group: "config", Example: "🇩🇪", PerLink: true},
 }
 
 var statusFA = map[policy.UserStatus]string{

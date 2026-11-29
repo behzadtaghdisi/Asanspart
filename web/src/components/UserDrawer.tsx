@@ -1,19 +1,37 @@
 import {
-  Badge, Box, Button, Center, Checkbox, Divider, Drawer, Group, Loader, Menu, Modal, NumberInput, RingProgress, SimpleGrid, Stack, Tabs, Text, Tooltip,
+  ActionIcon,
+  Badge,
+  SegmentedControl,
+  Box,
+  Button,
+  Center,
+  Checkbox,
+  Divider,
+  Drawer,
+  Group,
+  Loader,
+  Menu,
+  Modal,
+  NumberInput,
+  RingProgress,
+  SimpleGrid,
+  Stack,
+  Tabs,
+  Text,
+  Tooltip,
 } from '@mantine/core';
 import { modals } from '@mantine/modals';
-import {
-  IconCalendarPlus, IconDots, IconKey, IconLink, IconPlayerPause, IconPlayerPlay, IconQrcode, IconRefresh, IconTrash,
-} from '@tabler/icons-react';
+import { IconCalendarPlus, IconDots, IconKey, IconLink, IconPlayerPause, IconPlayerPlay, IconQrcode, IconRefresh, IconTrash } from '@tabler/icons-react';
 import { useQuery } from '@tanstack/react-query';
 import { useState } from 'react';
 import { del, get, patch, post } from '../lib/api';
 import { useCan, useMe } from '../lib/auth';
 import { GB, useI18n } from '../lib/i18n';
 import { useAction, useGroups, usePlans, useResetLabels } from '../lib/queries';
-import type { User, UserConnection } from '../lib/types';
+import type { Device, User, UserConnection } from '../lib/types';
 import { Copy, CopyField, GBInput, KV, QR, StatusBadge, usageColor } from './ui';
 import { UserForm, patchBody } from './UserForm';
+import { TrafficChart } from './TrafficChart';
 
 /** subscriptionUrl builds a user's link. subBase is set when subscriptions are served on their own address. */
 export function subscriptionUrl(subPath: string, token: string, subBase?: string) {
@@ -30,7 +48,10 @@ function decodeSub(text: string): string[] {
   } catch {
     /* plain text */
   }
-  return decoded.split(/\r?\n/).map((l) => l.trim()).filter(Boolean);
+  return decoded
+    .split(/\r?\n/)
+    .map((l) => l.trim())
+    .filter(Boolean);
 }
 
 function linkName(link: string) {
@@ -56,7 +77,11 @@ export function UserDrawer({ userId, onClose }: { userId: number | null; onClose
   const plans = usePlans();
   const resetLabel = useResetLabels();
   const inv = ['users', 'user'];
-  const save = useAction((body: unknown) => patch<User>(`/users/${userId}`, body), { invalidate: inv, success: t('ذخیره شد', 'Saved'), onDone: () => setTab('overview') });
+  const save = useAction((body: unknown) => patch<User>(`/users/${userId}`, body), {
+    invalidate: inv,
+    success: t('ذخیره شد', 'Saved'),
+    onDone: () => setTab('overview'),
+  });
   const toggle = useAction((enabled: boolean) => patch<User>(`/users/${userId}`, { enabled }), { invalidate: inv });
   const reset = useAction(() => post(`/users/${userId}/reset`), { invalidate: inv, success: t('حجم مصرفی صفر شد', 'Traffic reset') });
   const revoke = useAction(() => post(`/users/${userId}/revoke`), { invalidate: inv, success: t('لینک جدید ساخته شد', 'New link issued') });
@@ -134,7 +159,14 @@ export function UserDrawer({ userId, onClose }: { userId: number | null; onClose
               </Menu.Target>
               <Menu.Dropdown>
                 {can('users.reset') && (
-                  <Menu.Item leftSection={<IconRefresh size={16} />} onClick={() => confirm(t('صفر کردن حجم مصرفی', 'Reset traffic'), t('حجم مصرفی این کاربر صفر می‌شود.', 'The used traffic goes back to zero.'), () => reset.mutate(undefined))}>
+                  <Menu.Item
+                    leftSection={<IconRefresh size={16} />}
+                    onClick={() =>
+                      confirm(t('صفر کردن حجم مصرفی', 'Reset traffic'), t('حجم مصرفی این کاربر صفر می‌شود.', 'The used traffic goes back to zero.'), () =>
+                        reset.mutate(undefined),
+                      )
+                    }
+                  >
                     {t('صفر کردن حجم', 'Reset traffic')}
                   </Menu.Item>
                 )}
@@ -144,7 +176,10 @@ export function UserDrawer({ userId, onClose }: { userId: number | null; onClose
                     onClick={() =>
                       confirm(
                         t('لینک و رمزهای جدید', 'New link and keys'),
-                        t('لینک سابسکریپشن و رمزهای کاربر عوض می‌شود و لینک قبلی دیگر کار نمی‌کند.', 'The subscription link and keys change; the old link stops working.'),
+                        t(
+                          'لینک سابسکریپشن و رمزهای کاربر عوض می‌شود و لینک قبلی دیگر کار نمی‌کند.',
+                          'The subscription link and keys change; the old link stops working.',
+                        ),
                         () => revoke.mutate(undefined),
                       )
                     }
@@ -158,7 +193,14 @@ export function UserDrawer({ userId, onClose }: { userId: number | null; onClose
                     <Menu.Item
                       color="red"
                       leftSection={<IconTrash size={16} />}
-                      onClick={() => confirm(t('حذف کاربر', 'Delete user'), t(`«${u.username}» برای همیشه حذف می‌شود.`, `“${u.username}” will be deleted for good.`), () => remove.mutate(undefined), true)}
+                      onClick={() =>
+                        confirm(
+                          t('حذف کاربر', 'Delete user'),
+                          t(`«${u.username}» برای همیشه حذف می‌شود.`, `“${u.username}” will be deleted for good.`),
+                          () => remove.mutate(undefined),
+                          true,
+                        )
+                      }
                     >
                       {t('حذف', 'Delete')}
                     </Menu.Item>
@@ -182,7 +224,11 @@ export function UserDrawer({ userId, onClose }: { userId: number | null; onClose
                     size={116}
                     thickness={10}
                     roundCaps
-                    sections={u.trafficLimitBytes > 0 ? [{ value: ratio * 100, color: usageColor(ratio) === 'brand' ? 'brand.5' : `${usageColor(ratio)}.5` }] : [{ value: 100, color: 'brand.3' }]}
+                    sections={
+                      u.trafficLimitBytes > 0
+                        ? [{ value: ratio * 100, color: usageColor(ratio) === 'brand' ? 'brand.5' : `${usageColor(ratio)}.5` }]
+                        : [{ value: 100, color: 'brand.3' }]
+                    }
                     rootColor="var(--asp-track)"
                     label={
                       <Text ta="center" fw={800} fz="md">
@@ -217,7 +263,15 @@ export function UserDrawer({ userId, onClose }: { userId: number | null; onClose
                       {t('لینک سابسکریپشن', 'Subscription link')}
                     </Text>
                     <Tooltip label={t('باز کردن', 'Open')}>
-                      <Button component="a" href={subUrl} target="_blank" rel="noreferrer" size="compact-xs" variant="subtle" leftSection={<IconLink size={14} />}>
+                      <Button
+                        component="a"
+                        href={subUrl}
+                        target="_blank"
+                        rel="noreferrer"
+                        size="compact-xs"
+                        variant="subtle"
+                        leftSection={<IconLink size={14} />}
+                      >
                         {t('باز کن', 'Open')}
                       </Button>
                     </Tooltip>
@@ -235,6 +289,8 @@ export function UserDrawer({ userId, onClose }: { userId: number | null; onClose
                     </Stack>
                   </Group>
                 </Box>
+
+                <UsageChart userId={u.id} />
 
                 <Box>
                   <KV label={t('مالک', 'Owner')}>{u.ownerName}</KV>
@@ -299,6 +355,7 @@ export function UserDrawer({ userId, onClose }: { userId: number | null; onClose
                   )}
                 </Box>
                 <LiveConnections userId={u.id} limit={u.ipLimit} />
+                <Devices userId={u.id} limit={u.deviceLimit} />
                 <Divider label={t('شناسه‌ها', 'Credentials')} labelPosition="center" />
                 <SimpleGrid cols={1} spacing="xs">
                   <CopyField label="UUID (VLESS / VMess)" value={u.vlessUuid} />
@@ -336,7 +393,14 @@ export function UserDrawer({ userId, onClose }: { userId: number | null; onClose
 
             {can('users.edit') && (
               <Tabs.Panel value="edit" pt="md">
-                <UserForm key={u.updatedAt} user={u} busy={save.isPending} error={save.error} onSubmit={(v) => save.mutate(patchBody(v, u))} onCancel={() => setTab('overview')} />
+                <UserForm
+                  key={u.updatedAt}
+                  user={u}
+                  busy={save.isPending}
+                  error={save.error}
+                  onSubmit={(v) => save.mutate(patchBody(v, u))}
+                  onCancel={() => setTab('overview')}
+                />
               </Tabs.Panel>
             )}
           </Tabs>
@@ -392,7 +456,11 @@ function ExtendModal({ user, opened, onClose }: { user: User; opened: boolean; o
             </Button>
           ))}
         </Group>
-        <Checkbox label={t('حجم مصرفی هم صفر شود', 'Also reset the used traffic')} checked={resetUsed} onChange={(e) => setResetUsed(e.currentTarget.checked)} />
+        <Checkbox
+          label={t('حجم مصرفی هم صفر شود', 'Also reset the used traffic')}
+          checked={resetUsed}
+          onChange={(e) => setResetUsed(e.currentTarget.checked)}
+        />
         <Group justify="flex-end">
           <Button variant="default" onClick={onClose}>
             {t('انصراف', 'Cancel')}
@@ -410,7 +478,11 @@ function ExtendModal({ user, opened, onClose }: { user: User; opened: boolean; o
 function LiveConnections({ userId, limit }: { userId: number; limit: number }) {
   const i = useI18n();
   const { t } = i;
-  const q = useQuery({ queryKey: ['users', userId, 'connections'], queryFn: () => get<UserConnection[]>(`/users/${userId}/connections`), refetchInterval: 10_000 });
+  const q = useQuery({
+    queryKey: ['users', userId, 'connections'],
+    queryFn: () => get<UserConnection[]>(`/users/${userId}/connections`),
+    refetchInterval: 10_000,
+  });
   const all = new Set((q.data ?? []).flatMap((c) => c.ips));
   return (
     <Box className="live-box">
@@ -444,6 +516,107 @@ function LiveConnections({ userId, limit }: { userId: number; limit: number }) {
           </Group>
         </Group>
       ))}
+    </Box>
+  );
+}
+
+/** The apps that took the user's link, for the device limit. */
+function Devices({ userId, limit }: { userId: number; limit: number }) {
+  const i = useI18n();
+  const { t } = i;
+  const q = useQuery({ queryKey: ['users', userId, 'devices'], queryFn: () => get<Device[]>(`/users/${userId}/devices`) });
+  const remove = useAction((id: number | 'all') => del(`/users/${userId}/devices/${id}`), { invalidate: ['users'], success: t('آزاد شد', 'Freed') });
+  const list = q.data ?? [];
+  if (!list.length && !limit) return null;
+  return (
+    <Box className="live-box">
+      <Group justify="space-between" mb={6}>
+        <Text size="sm" fw={700}>
+          📱 {t('دستگاه‌ها', 'Devices')}
+        </Text>
+        <Group gap={6}>
+          <Badge variant="light" color={limit && list.length >= limit ? 'orange' : 'teal'}>
+            {limit ? t(`${i.num(list.length)} از ${i.num(limit)}`, `${list.length} of ${limit}`) : i.num(list.length)}
+          </Badge>
+          {list.length > 0 && (
+            <Button size="compact-xs" variant="subtle" color="red" onClick={() => remove.mutate('all')}>
+              {t('آزاد کردن همه', 'Free all')}
+            </Button>
+          )}
+        </Group>
+      </Group>
+      {!list.length && (
+        <Text size="xs" c="dimmed">
+          {t('هنوز برنامه‌ای با شناسه‌ی دستگاه لینک را نگرفته', 'No app with a device id has taken the link yet')}
+        </Text>
+      )}
+      {list.map((d) => (
+        <Group key={d.id} justify="space-between" py={4} wrap="nowrap">
+          <Box style={{ minWidth: 0 }}>
+            <Text size="xs" fw={700} truncate>
+              {[d.model, d.platform, d.osVersion].filter(Boolean).join(' · ') || d.userAgent || d.hwid}
+            </Text>
+            <Text size="xs" c="dimmed" className="ltr" truncate>
+              {d.ip} · {i.ago(d.lastSeen)}
+            </Text>
+          </Box>
+          <ActionIcon variant="subtle" color="red" size="sm" onClick={() => remove.mutate(d.id)} aria-label="remove">
+            <IconTrash size={14} />
+          </ActionIcon>
+        </Group>
+      ))}
+    </Box>
+  );
+}
+
+interface UsageData {
+  daily: { day: string; upBytes: number; downBytes: number }[];
+  nodes: { nodeId: number; nodeName: string; upBytes: number; downBytes: number }[];
+}
+
+/** The user's traffic per day, and how it splits between nodes. */
+function UsageChart({ userId }: { userId: number }) {
+  const i = useI18n();
+  const { t } = i;
+  const [days, setDays] = useState('14');
+  const q = useQuery({ queryKey: ['users', userId, 'usage', days], queryFn: () => get<UsageData>(`/users/${userId}/usage?days=${days}`) });
+  const total = (q.data?.daily ?? []).reduce((n, d) => n + d.upBytes + d.downBytes, 0);
+  return (
+    <Box className="live-box">
+      <Group justify="space-between" mb={6}>
+        <Text size="sm" fw={700}>
+          📈 {t('مصرف روزانه', 'Daily usage')}
+          <Text span size="xs" c="dimmed" ms={6}>
+            {i.bytes(total)}
+          </Text>
+        </Text>
+        <SegmentedControl
+          size="xs"
+          value={days}
+          onChange={setDays}
+          data={[
+            { value: '7', label: t('۷ روز', '7d') },
+            { value: '14', label: t('۱۴ روز', '14d') },
+            { value: '30', label: t('۳۰ روز', '30d') },
+          ]}
+        />
+      </Group>
+      {q.data ? (
+        <TrafficChart data={q.data.daily} height={150} />
+      ) : (
+        <Center h={150}>
+          <Loader size="sm" />
+        </Center>
+      )}
+      {(q.data?.nodes ?? []).length > 1 && (
+        <Group gap={6} mt={8}>
+          {q.data!.nodes.map((n) => (
+            <Badge key={n.nodeId} variant="light" color="gray">
+              {n.nodeName || `#${n.nodeId}`}: {i.bytes(n.upBytes + n.downBytes)}
+            </Badge>
+          ))}
+        </Group>
+      )}
     </Box>
   );
 }

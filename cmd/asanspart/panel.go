@@ -160,6 +160,15 @@ func panelRun(args []string) error {
 		}
 		return sysinfo.PublicIPs(ctx)
 	}
+	// Addresses changed in the panel's settings win over the config file.
+	if ls, err := svc.ListenerSettings(ctx); err == nil {
+		if ls.SubListen != nil {
+			c.SubListen = *ls.SubListen
+		}
+		if ls.SubBaseURL != nil {
+			c.SubBaseURL = *ls.SubBaseURL
+		}
+	}
 	sync := syncer.New(svc, log)
 	certMgr := certman.New(svc, sync, log)
 	certSrc := certman.NewSource(svc, log)
@@ -171,7 +180,8 @@ func panelRun(args []string) error {
 	tlsOn := c.TLSCert != "" || c.ACMEDomain != "" || panelStoreTLS
 	server := api.New(svc, api.Options{BasePath: c.BasePath, TrustProxy: c.TrustProxy, SubPath: c.SubPath,
 		SubTitle: c.SubTitle, SubBaseURL: c.SubBaseURL, SubPathAliases: c.SubPathAliases, Nodes: sync, Logger: log,
-		Certs: certActions{certMgr, certSrc}, PanelTLS: tlsOn, SubTLS: subStoreTLS, SubListen: c.SubListen})
+		Certs: certActions{certMgr, certSrc}, PanelTLS: tlsOn, SubTLS: subStoreTLS, SubListen: c.SubListen,
+		PanelListen: c.Listen})
 	newServer := func(addr string, h http.Handler) *http.Server {
 		return &http.Server{
 			Addr:              addr,

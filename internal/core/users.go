@@ -58,9 +58,12 @@ type User struct {
 	// already connected from as many addresses as allowed.
 	IPLimitHits  int64      `json:"ipLimitHits"`
 	IPLimitHitAt *time.Time `json:"ipLimitHitAt,omitempty"`
-	CreatedAt    time.Time  `json:"createdAt"`
-	UpdatedAt    time.Time  `json:"updatedAt"`
-	GroupIDs     []int64    `json:"groupIds"`
+	// SubscriptionURL is the user's full subscription link; the API fills
+	// it in, since it depends on the address the panel is reached at.
+	SubscriptionURL string    `json:"subscriptionUrl,omitempty"`
+	CreatedAt       time.Time `json:"createdAt"`
+	UpdatedAt       time.Time `json:"updatedAt"`
+	GroupIDs        []int64   `json:"groupIds"`
 
 	ownerPath string
 }

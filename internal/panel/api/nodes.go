@@ -272,6 +272,23 @@ func (s *Server) subscription(w http.ResponseWriter, r *http.Request, token stri
 		s.log.Error("subscription settings", "error", err)
 	}
 	u := sub.User
+	// The device limit counts the apps that fetch the link (browsers that
+	// open the page do not count).
+	wantsPage := set.Page && subpage.WantsPage(r)
+	if sub.Blocked == "" && !wantsPage {
+		d := core.Device{HWID: strings.TrimSpace(r.Header.Get("X-Hwid")), Platform: r.Header.Get("X-Device-Os"),
+			OSVersion: r.Header.Get("X-Ver-Os"), Model: r.Header.Get("X-Device-Model"), UserAgent: r.UserAgent(), IP: s.clientIP(r)}
+		switch v, err := s.svc.CheckDevice(r.Context(), u, d, set.RequireHWID); {
+		case err != nil:
+			s.log.Error("subscription device", "error", err)
+		case v == core.DeviceOverLimit:
+			sub.Blocked = "📵 سقف دستگاه پر است — Device limit reached"
+			sub.Links = []string{core.Placeholder(sub.Blocked)}
+		case v == core.DeviceUnknown:
+			sub.Blocked = "📵 این برنامه شناسه‌ی دستگاه نمی‌فرستد؛ از Happ یا v2RayTun استفاده کن — Use an app that sends a device id"
+			sub.Links = []string{core.Placeholder(sub.Blocked)}
+		}
+	}
 	// Placeholders such as {{USERNAME}} and {{DAYS_LEFT}} work in every text.
 	vars := s.svc.TemplateValues(u, s.subURL(r, token))
 	expand := func(t string) string { return core.ExpandTemplate(t, vars) }
@@ -292,8 +309,14 @@ func (s *Server) subscription(w http.ResponseWriter, r *http.Request, token stri
 		}
 	}
 
-	if set.Page && subpage.WantsPage(r) {
-		err := subpage.Render(w, subpage.Data{
+	if wantsPage {
+		var daily []subpage.Day
+		if usage, err := s.svc.UserUsageOf(r.Context(), u.ID, 14); err == nil {
+			for _, d := range usage.Daily {
+				daily = append(daily, subpage.Day{Day: d.Day, UpBytes: d.UpBytes, DownBytes: d.DownBytes})
+			}
+		}
+		err := subpage.Render(w, subpage.Data{Daily: daily,
 			Lang: set.PageLang, Title: title, Username: u.Username, Status: string(u.Status), Blocked: sub.Blocked,
 			UsedBytes: u.TrafficUsedBytes, LimitBytes: u.TrafficLimitBytes, ExpireAt: u.ExpireAt, HoldDays: u.HoldDays,
 			Announce: set.Announce, Note: set.PageNote, SubURL: s.subURL(r, token), Links: pageLinks(sub, links),

@@ -1,5 +1,18 @@
 import {
-  Accordion, Button, Group, MultiSelect, NumberInput, SegmentedControl, Select, SimpleGrid, Stack, Switch, TagsInput, Text, Textarea, TextInput,
+  Accordion,
+  Button,
+  Group,
+  MultiSelect,
+  NumberInput,
+  SegmentedControl,
+  Select,
+  SimpleGrid,
+  Stack,
+  Switch,
+  TagsInput,
+  Text,
+  Textarea,
+  TextInput,
 } from '@mantine/core';
 import { useState } from 'react';
 import { useCan, useMe } from '../lib/auth';
@@ -117,7 +130,12 @@ export function patchBody(v: UserFormValues, u: User) {
 }
 
 export function UserForm({
-  user, batch, busy, error, onSubmit, onCancel,
+  user,
+  batch,
+  busy,
+  error,
+  onSubmit,
+  onCancel,
 }: {
   user?: User;
   batch?: boolean;
@@ -177,7 +195,14 @@ export function UserForm({
       <Stack gap="md">
         {batch ? (
           <SimpleGrid cols={3}>
-            <TextInput label={t('پیشوند', 'Prefix')} value={v.prefix} onChange={(e) => set('prefix', e.currentTarget.value)} classNames={{ input: 'ltr' }} error={fe('prefix')} required />
+            <TextInput
+              label={t('پیشوند', 'Prefix')}
+              value={v.prefix}
+              onChange={(e) => set('prefix', e.currentTarget.value)}
+              classNames={{ input: 'ltr' }}
+              error={fe('prefix')}
+              required
+            />
             <NumberInput label={t('شروع شماره', 'First number')} value={v.first} min={0} onChange={(x) => set('first', Number(x) || 0)} />
             <NumberInput label={t('تعداد', 'Count')} value={v.count} min={1} max={500} onChange={(x) => set('count', Number(x) || 1)} error={fe('count')} />
             <Text size="xs" c="dimmed" style={{ gridColumn: '1 / -1' }} className="ltr" ta={i.dir === 'rtl' ? 'right' : 'left'}>
@@ -195,7 +220,11 @@ export function UserForm({
             error={fe('username')}
             required
             data-autofocus
-            description={me.effective.usernamePrefix ? t(`باید با «${me.effective.usernamePrefix}» شروع شود`, `Must start with “${me.effective.usernamePrefix}”`) : undefined}
+            description={
+              me.effective.usernamePrefix
+                ? t(`باید با «${me.effective.usernamePrefix}» شروع شود`, `Must start with “${me.effective.usernamePrefix}”`)
+                : undefined
+            }
           />
         )}
 
@@ -236,7 +265,10 @@ export function UserForm({
               label={editing ? t('روزهای باقی‌مانده', 'Days left') : t('مدت (روز)', 'Duration (days)')}
               description={
                 v.days > 0
-                  ? t(`تا ${i.date(new Date(Date.now() + v.days * 86400000).toISOString())}`, `until ${i.date(new Date(Date.now() + v.days * 86400000).toISOString())}`)
+                  ? t(
+                      `تا ${i.date(new Date(Date.now() + v.days * 86400000).toISOString())}`,
+                      `until ${i.date(new Date(Date.now() + v.days * 86400000).toISOString())}`,
+                    )
                   : t('صفر یعنی بدون انقضا', '0 means no expiry')
               }
               value={v.days}
@@ -275,10 +307,45 @@ export function UserForm({
             <Accordion.Panel>
               <Stack gap="sm">
                 <SimpleGrid cols={2}>
-                  <NumberInput label={t('دستگاه همزمان', 'Devices')} description={t('صفر = نامحدود', '0 = unlimited')} min={0} value={v.deviceLimit} onChange={(x) => set('deviceLimit', Number(x) || 0)} disabled={fromPlan} error={fe('deviceLimit')} />
-                  <NumberInput label={t('IP همزمان', 'IPs')} description={t('صفر = نامحدود', '0 = unlimited')} min={0} value={v.ipLimit} onChange={(x) => set('ipLimit', Number(x) || 0)} disabled={fromPlan} error={fe('ipLimit')} />
-                  <NumberInput label={t('سرعت دانلود', 'Download speed')} suffix=" Mbps" min={0} value={v.speedDownMbps} onChange={(x) => set('speedDownMbps', Number(x) || 0)} disabled={fromPlan} error={fe('speedDownMbps')} />
-                  <NumberInput label={t('سرعت آپلود', 'Upload speed')} suffix=" Mbps" min={0} value={v.speedUpMbps} onChange={(x) => set('speedUpMbps', Number(x) || 0)} disabled={fromPlan} error={fe('speedUpMbps')} />
+                  <NumberInput
+                    label={t('حد دستگاه (برنامه)', 'Device limit (apps)')}
+                    description={t('چند گوشی/برنامه لینک را بگیرند؛ با HWID، ۰ = نامحدود', 'How many phones/apps may take the link; by HWID, 0 = no limit')}
+                    min={0}
+                    value={v.deviceLimit}
+                    onChange={(x) => set('deviceLimit', Number(x) || 0)}
+                    disabled={fromPlan}
+                    error={fe('deviceLimit')}
+                  />
+                  <NumberInput
+                    label={t('اتصال هم‌زمان (IP)', 'Simultaneous IPs')}
+                    description={t(
+                      'چند IP هم‌زمان وصل باشند، روی همه‌ی نودها؛ ۰ = نامحدود',
+                      'How many IPs may be connected at once, on all nodes; 0 = no limit',
+                    )}
+                    min={0}
+                    value={v.ipLimit}
+                    onChange={(x) => set('ipLimit', Number(x) || 0)}
+                    disabled={fromPlan}
+                    error={fe('ipLimit')}
+                  />
+                  <NumberInput
+                    label={t('سرعت دانلود', 'Download speed')}
+                    suffix=" Mbps"
+                    min={0}
+                    value={v.speedDownMbps}
+                    onChange={(x) => set('speedDownMbps', Number(x) || 0)}
+                    disabled={fromPlan}
+                    error={fe('speedDownMbps')}
+                  />
+                  <NumberInput
+                    label={t('سرعت آپلود', 'Upload speed')}
+                    suffix=" Mbps"
+                    min={0}
+                    value={v.speedUpMbps}
+                    onChange={(x) => set('speedUpMbps', Number(x) || 0)}
+                    disabled={fromPlan}
+                    error={fe('speedUpMbps')}
+                  />
                 </SimpleGrid>
                 <Group grow align="flex-start">
                   <Select
@@ -291,7 +358,13 @@ export function UserForm({
                     error={fe('resetStrategy')}
                   />
                   {v.resetStrategy === 'every_n_days' && (
-                    <NumberInput label={t('هر چند روز', 'Every (days)')} min={1} value={v.resetIntervalDays} onChange={(x) => set('resetIntervalDays', Number(x) || 1)} disabled={fromPlan} />
+                    <NumberInput
+                      label={t('هر چند روز', 'Every (days)')}
+                      min={1}
+                      value={v.resetIntervalDays}
+                      onChange={(x) => set('resetIntervalDays', Number(x) || 1)}
+                      disabled={fromPlan}
+                    />
                   )}
                 </Group>
                 {can('plans.view') && (
@@ -325,8 +398,19 @@ export function UserForm({
                 <Textarea label={t('یادداشت', 'Note')} autosize minRows={2} value={v.note} onChange={(e) => set('note', e.currentTarget.value)} />
                 <TagsInput label={t('برچسب‌ها', 'Tags')} value={v.tags} onChange={(x) => set('tags', x)} />
                 <SimpleGrid cols={2}>
-                  <TextInput label={t('آیدی تلگرام', 'Telegram ID')} value={v.telegramId} onChange={(e) => set('telegramId', e.currentTarget.value.replace(/\D/g, ''))} classNames={{ input: 'ltr' }} />
-                  <TextInput label={t('ایمیل', 'Email')} value={v.email} onChange={(e) => set('email', e.currentTarget.value)} classNames={{ input: 'ltr' }} error={fe('email')} />
+                  <TextInput
+                    label={t('آیدی تلگرام', 'Telegram ID')}
+                    value={v.telegramId}
+                    onChange={(e) => set('telegramId', e.currentTarget.value.replace(/\D/g, ''))}
+                    classNames={{ input: 'ltr' }}
+                  />
+                  <TextInput
+                    label={t('ایمیل', 'Email')}
+                    value={v.email}
+                    onChange={(e) => set('email', e.currentTarget.value)}
+                    classNames={{ input: 'ltr' }}
+                    error={fe('email')}
+                  />
                 </SimpleGrid>
               </Stack>
             </Accordion.Panel>

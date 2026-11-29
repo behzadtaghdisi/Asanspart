@@ -459,7 +459,26 @@ func (s *Server) listUsers(r *http.Request, a *core.Actor) (any, error) {
 	if err != nil {
 		return nil, err
 	}
+	s.withURLs(r, users...)
 	return list[*core.User]{users, total}, nil
+}
+
+// withURLs fills in users' subscription links.
+func (s *Server) withURLs(r *http.Request, users ...*core.User) {
+	for _, u := range users {
+		if u != nil {
+			u.SubscriptionURL = s.subURL(r, u.SubToken)
+		}
+	}
+}
+
+// oneUser fills in the link of a user an operation returned.
+func (s *Server) oneUser(r *http.Request, u *core.User, err error) (any, error) {
+	if err != nil {
+		return nil, err
+	}
+	s.withURLs(r, u)
+	return u, nil
 }
 
 func (s *Server) createUser(r *http.Request, a *core.Actor) (any, error) {
@@ -471,6 +490,7 @@ func (s *Server) createUser(r *http.Request, a *core.Actor) (any, error) {
 	if err != nil {
 		return nil, err
 	}
+	s.withURLs(r, u)
 	return created{u}, nil
 }
 
@@ -483,6 +503,7 @@ func (s *Server) createUsers(r *http.Request, a *core.Actor) (any, error) {
 	if err != nil {
 		return nil, err
 	}
+	s.withURLs(r, users...)
 	return created{list[*core.User]{users, len(users)}}, nil
 }
 
@@ -491,7 +512,8 @@ func (s *Server) getUser(r *http.Request, a *core.Actor) (any, error) {
 	if err != nil {
 		return nil, err
 	}
-	return s.svc.GetUser(r.Context(), a, id)
+	u, err := s.svc.GetUser(r.Context(), a, id)
+	return s.oneUser(r, u, err)
 }
 
 func (s *Server) updateUser(r *http.Request, a *core.Actor) (any, error) {
@@ -503,7 +525,8 @@ func (s *Server) updateUser(r *http.Request, a *core.Actor) (any, error) {
 	if err := decode(r, &in); err != nil {
 		return nil, err
 	}
-	return s.svc.UpdateUser(r.Context(), a, id, in)
+	u, err := s.svc.UpdateUser(r.Context(), a, id, in)
+	return s.oneUser(r, u, err)
 }
 
 func (s *Server) deleteUser(r *http.Request, a *core.Actor) (any, error) {
@@ -523,7 +546,8 @@ func (s *Server) extendUser(r *http.Request, a *core.Actor) (any, error) {
 	if err := decode(r, &in); err != nil {
 		return nil, err
 	}
-	return s.svc.ExtendUser(r.Context(), a, id, in)
+	u, err := s.svc.ExtendUser(r.Context(), a, id, in)
+	return s.oneUser(r, u, err)
 }
 
 func (s *Server) resetUser(r *http.Request, a *core.Actor) (any, error) {
@@ -531,7 +555,8 @@ func (s *Server) resetUser(r *http.Request, a *core.Actor) (any, error) {
 	if err != nil {
 		return nil, err
 	}
-	return s.svc.ResetUserTraffic(r.Context(), a, id)
+	u, err := s.svc.ResetUserTraffic(r.Context(), a, id)
+	return s.oneUser(r, u, err)
 }
 
 func (s *Server) revokeUser(r *http.Request, a *core.Actor) (any, error) {
@@ -539,7 +564,8 @@ func (s *Server) revokeUser(r *http.Request, a *core.Actor) (any, error) {
 	if err != nil {
 		return nil, err
 	}
-	return s.svc.RevokeUser(r.Context(), a, id)
+	u, err := s.svc.RevokeUser(r.Context(), a, id)
+	return s.oneUser(r, u, err)
 }
 
 // --- activity log and tools -------------------------------------------------------

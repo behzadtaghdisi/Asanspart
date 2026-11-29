@@ -1,12 +1,44 @@
 import {
-  Alert, Badge, Box, Button, Card, Code, Group, Loader, Menu, Modal, MultiSelect, NumberInput, SegmentedControl, Select, SimpleGrid, Skeleton, Stack,
-  Stepper, Switch, Text, Textarea, TextInput, Tooltip,
+  Alert,
+  Badge,
+  Box,
+  Button,
+  Card,
+  Code,
+  Group,
+  Loader,
+  Menu,
+  Modal,
+  MultiSelect,
+  NumberInput,
+  SegmentedControl,
+  Select,
+  SimpleGrid,
+  Skeleton,
+  Stack,
+  Stepper,
+  Switch,
+  Text,
+  Textarea,
+  TextInput,
+  Tooltip,
 } from '@mantine/core';
 import { useMediaQuery } from '@mantine/hooks';
 import { modals } from '@mantine/modals';
 import {
-  IconAlertTriangle, IconArrowDown, IconArrowUp, IconDots, IconEdit, IconPlus, IconPower, IconRefresh, IconRotateClockwise,
-  IconServer2, IconTerminal2, IconTrash, IconUsers,
+  IconAlertTriangle,
+  IconArrowDown,
+  IconArrowUp,
+  IconDots,
+  IconEdit,
+  IconPlus,
+  IconPower,
+  IconRefresh,
+  IconRotateClockwise,
+  IconServer2,
+  IconTerminal2,
+  IconTrash,
+  IconUsers,
 } from '@tabler/icons-react';
 import { useQuery } from '@tanstack/react-query';
 import { useState } from 'react';
@@ -39,13 +71,23 @@ export default function Nodes() {
   const profiles = useProfiles();
   const [edit, setEdit] = useState<Node | 'new' | null>(null);
   const [setupFor, setSetupFor] = useState<Node | null>(null);
-  const remove = useAction((id: number) => del(`/nodes/${id}`), { invalidate: ['nodes'], success: t('نود حذف شد و Xray آن متوقف شد', 'Node deleted and its Xray stopped') });
+  const remove = useAction((id: number) => del(`/nodes/${id}`), {
+    invalidate: ['nodes'],
+    success: t('نود حذف شد و Xray آن متوقف شد', 'Node deleted and its Xray stopped'),
+  });
   const action = useAction(({ id, action }: { id: number; action: string }) => post(`/nodes/${id}/actions/${action}`), {
     invalidate: ['nodes'],
     success: t('انجام شد', 'Done'),
   });
   const toggle = useAction((n: Node) => put(`/nodes/${n.id}`, { ...nodeBody(n), enabled: !n.enabled }), { invalidate: ['nodes'] });
-  const stateLabel = (k: string) => ({ up: t('متصل', 'Online'), down: t('قطع', 'Down'), off: t('خاموش', 'Off'), stopping: t('در حال خاموش شدن', 'Stopping'), waiting: t('در انتظار نصب', 'Waiting for install') })[k] ?? k;
+  const stateLabel = (k: string) =>
+    ({
+      up: t('متصل', 'Online'),
+      down: t('قطع', 'Down'),
+      off: t('خاموش', 'Off'),
+      stopping: t('در حال خاموش شدن', 'Stopping'),
+      waiting: t('در انتظار نصب', 'Waiting for install'),
+    })[k] ?? k;
 
   return (
     <>
@@ -72,8 +114,17 @@ export default function Nodes() {
           <Empty
             icon={<IconServer2 size={28} />}
             title={t('هنوز نودی اضافه نکرده‌ای', 'No nodes yet')}
-            hint={t('نود را اینجا بساز؛ یک دستور یک‌خطی می‌گیری که روی سرور جدید اجرا می‌کنی و تمام.', 'Create the node here; you get a one-line command to run on the new server, and that is it.')}
-            action={manage && <Button variant="gradient" onClick={() => setEdit('new')}>{t('نود جدید', 'New node')}</Button>}
+            hint={t(
+              'نود را اینجا بساز؛ یک دستور یک‌خطی می‌گیری که روی سرور جدید اجرا می‌کنی و تمام.',
+              'Create the node here; you get a one-line command to run on the new server, and that is it.',
+            )}
+            action={
+              manage && (
+                <Button variant="gradient" onClick={() => setEdit('new')}>
+                  {t('نود جدید', 'New node')}
+                </Button>
+              )
+            }
           />
         </Card>
       ) : (
@@ -104,7 +155,14 @@ export default function Nodes() {
                             n.enabled
                               ? modals.openConfirmModal({
                                   title: t('خاموش کردن نود', 'Switch the node off'),
-                                  children: <Text size="sm">{t(`Xray روی «${n.name}» متوقف می‌شود و کاربرهایش تا روشن شدن دوباره وصل نمی‌شوند.`, `Xray stops on “${n.name}”; its users cannot connect until it is switched on.`)}</Text>,
+                                  children: (
+                                    <Text size="sm">
+                                      {t(
+                                        `Xray روی «${n.name}» متوقف می‌شود و کاربرهایش تا روشن شدن دوباره وصل نمی‌شوند.`,
+                                        `Xray stops on “${n.name}”; its users cannot connect until it is switched on.`,
+                                      )}
+                                    </Text>
+                                  ),
                                   confirmProps: { color: 'red' },
                                   onConfirm: () => toggle.mutate(n),
                                 })
@@ -125,7 +183,11 @@ export default function Nodes() {
                           <Menu.Item leftSection={<IconRefresh size={16} />} onClick={() => action.mutate({ id: n.id, action: 'sync' })}>
                             {t('همگام‌سازی همین حالا', 'Sync now')}
                           </Menu.Item>
-                          <Menu.Item leftSection={<IconRotateClockwise size={16} />} disabled={!n.enabled} onClick={() => action.mutate({ id: n.id, action: 'restart-xray' })}>
+                          <Menu.Item
+                            leftSection={<IconRotateClockwise size={16} />}
+                            disabled={!n.enabled}
+                            onClick={() => action.mutate({ id: n.id, action: 'restart-xray' })}
+                          >
                             {t('ری‌استارت Xray', 'Restart Xray')}
                           </Menu.Item>
                           <Menu.Item
@@ -133,7 +195,14 @@ export default function Nodes() {
                             onClick={() =>
                               modals.openConfirmModal({
                                 title: t('ری‌استارت سرویس نود', 'Restart the node service'),
-                                children: <Text size="sm">{t('برنامه‌ی نود روی سرور دوباره اجرا می‌شود (چند ثانیه قطعی).', 'The node program restarts on the server (a few seconds of downtime).')}</Text>,
+                                children: (
+                                  <Text size="sm">
+                                    {t(
+                                      'برنامه‌ی نود روی سرور دوباره اجرا می‌شود (چند ثانیه قطعی).',
+                                      'The node program restarts on the server (a few seconds of downtime).',
+                                    )}
+                                  </Text>
+                                ),
                                 onConfirm: () => action.mutate({ id: n.id, action: 'restart-service' }),
                               })
                             }
@@ -155,7 +224,14 @@ export default function Nodes() {
                             onClick={() =>
                               modals.openConfirmModal({
                                 title: t('حذف نود', 'Delete node'),
-                                children: <Text size="sm">{t(`«${n.name}» حذف می‌شود و اگر در دسترس باشد Xray آن متوقف می‌شود. برنامه‌ی نود روی سرور می‌ماند؛ با install.sh uninstall node پاکش کن.`, `“${n.name}” is deleted and its Xray stopped when reachable. The program stays on the server; remove it with install.sh uninstall node.`)}</Text>,
+                                children: (
+                                  <Text size="sm">
+                                    {t(
+                                      `«${n.name}» حذف می‌شود و اگر در دسترس باشد Xray آن متوقف می‌شود. برنامه‌ی نود روی سرور می‌ماند؛ با install.sh uninstall node پاکش کن.`,
+                                      `“${n.name}” is deleted and its Xray stopped when reachable. The program stays on the server; remove it with install.sh uninstall node.`,
+                                    )}
+                                  </Text>
+                                ),
                                 confirmProps: { color: 'red' },
                                 onConfirm: () => remove.mutate(n.id),
                               })
@@ -170,7 +246,17 @@ export default function Nodes() {
                 </Group>
 
                 <Group gap={6} mt="md">
-                  <Badge color={st.color} variant="light" leftSection={<span className="status-dot" data-pulse={st.key === 'up' ? 'true' : 'false'} style={{ background: 'currentColor', color: `var(--mantine-color-${st.color}-5)` }} />}>
+                  <Badge
+                    color={st.color}
+                    variant="light"
+                    leftSection={
+                      <span
+                        className="status-dot"
+                        data-pulse={st.key === 'up' ? 'true' : 'false'}
+                        style={{ background: 'currentColor', color: `var(--mantine-color-${st.color}-5)` }}
+                      />
+                    }
+                  >
                     {stateLabel(st.key)}
                   </Badge>
                   <Badge variant="outline" color="gray">
@@ -193,7 +279,9 @@ export default function Nodes() {
 
                 {!n.connected && !n.lastSeenAt && n.managed && (
                   <Alert mt="md" color="blue" variant="light" p="xs" radius="md" icon={<Loader size={14} />}>
-                    <Text size="xs">{t('منتظر نصب روی سرور… دستور نصب را از منوی نود بردار.', 'Waiting for the install… take the install command from the node menu.')}</Text>
+                    <Text size="xs">
+                      {t('منتظر نصب روی سرور… دستور نصب را از منوی نود بردار.', 'Waiting for the install… take the install command from the node menu.')}
+                    </Text>
                     {manage && (
                       <Button size="compact-xs" variant="light" mt={6} onClick={() => setSetupFor(n)}>
                         {t('نمایش دستور نصب', 'Show install command')}
@@ -213,7 +301,10 @@ export default function Nodes() {
                     )}
                     {/not allowed|403/.test(n.lastError) && (
                       <Text size="xs" fw={700} mt={6}>
-                        {t('نود به IP پنل اجازه نمی‌دهد. دستور نصب را دوباره روی نود بزن تا IP درست را بگیرد.', 'The node does not allow the panel’s IP. Run the install command on the node again.')}
+                        {t(
+                          'نود به IP پنل اجازه نمی‌دهد. دستور نصب را دوباره روی نود بزن تا IP درست را بگیرد.',
+                          'The node does not allow the panel’s IP. Run the install command on the node again.',
+                        )}
                       </Text>
                     )}
                   </Alert>
@@ -268,8 +359,15 @@ export default function Nodes() {
 
 function nodeBody(n: Node) {
   return {
-    name: n.name, address: n.address, country: n.country, trafficMultiplier: n.trafficMultiplier, enabled: n.enabled,
-    profileId: n.profileId ?? null, inboundIds: n.inboundIds.length ? n.inboundIds : null, note: n.note, sortOrder: n.sortOrder,
+    name: n.name,
+    address: n.address,
+    country: n.country,
+    trafficMultiplier: n.trafficMultiplier,
+    enabled: n.enabled,
+    profileId: n.profileId ?? null,
+    inboundIds: n.inboundIds.length ? n.inboundIds : null,
+    note: n.note,
+    sortOrder: n.sortOrder,
   };
 }
 
@@ -345,11 +443,21 @@ function NodeModal({ node, onClose, onCreated }: { node?: Node; onClose: () => v
           )}
           {!node && mode === 'auto' && (
             <Text size="xs" c="dimmed">
-              {t('بعد از ساخت، یک دستور یک‌خطی می‌گیری؛ روی سرور نود اجرایش کن و تمام. کلید و گواهی را پنل خودش می‌سازد.', 'After creating, you get a one-line command; run it on the node server and you are done. The panel makes the key and certificate.')}
+              {t(
+                'بعد از ساخت، یک دستور یک‌خطی می‌گیری؛ روی سرور نود اجرایش کن و تمام. کلید و گواهی را پنل خودش می‌سازد.',
+                'After creating, you get a one-line command; run it on the node server and you are done. The panel makes the key and certificate.',
+              )}
             </Text>
           )}
           <SimpleGrid cols={{ base: 1, xs: 2 }}>
-            <TextInput label={t('نام', 'Name')} required value={v.name} onChange={(e) => setV({ ...v, name: e.currentTarget.value })} error={fe('name')} data-autofocus />
+            <TextInput
+              label={t('نام', 'Name')}
+              required
+              value={v.name}
+              onChange={(e) => setV({ ...v, name: e.currentTarget.value })}
+              error={fe('name')}
+              data-autofocus
+            />
             <TextInput
               label={t('آدرس سرور نود', 'Node server address')}
               description={t('IP یا دامنه؛ در لینک کاربرها هم استفاده می‌شود', 'IP or domain; also used in user links')}
@@ -363,7 +471,11 @@ function NodeModal({ node, onClose, onCreated }: { node?: Node; onClose: () => v
           {(mode === 'key' || node) && (
             <Textarea
               label={t('کلید نود', 'Node key')}
-              description={node ? t('خالی بگذار تا کلید قبلی بماند', 'Leave empty to keep the current key') : t('خروجی دستور asanspart node init روی سرور', 'The output of asanspart node init on the server')}
+              description={
+                node
+                  ? t('خالی بگذار تا کلید قبلی بماند', 'Leave empty to keep the current key')
+                  : t('خروجی دستور asanspart node init روی سرور', 'The output of asanspart node init on the server')
+              }
               placeholder="asnode1.…"
               required={!node}
               autosize
@@ -375,7 +487,13 @@ function NodeModal({ node, onClose, onCreated }: { node?: Node; onClose: () => v
             />
           )}
           <SimpleGrid cols={{ base: 1, xs: 2 }}>
-            <Select label={t('پروفایل', 'Profile')} data={(profiles.data ?? []).map((p) => ({ value: String(p.id), label: p.name }))} value={v.profileId} onChange={(x) => setV({ ...v, profileId: x, inboundIds: [] })} error={fe('profileId')} />
+            <Select
+              label={t('پروفایل', 'Profile')}
+              data={(profiles.data ?? []).map((p) => ({ value: String(p.id), label: p.name }))}
+              value={v.profileId}
+              onChange={(x) => setV({ ...v, profileId: x, inboundIds: [] })}
+              error={fe('profileId')}
+            />
             <MultiSelect
               label={t('اینباندهای فعال', 'Enabled inbounds')}
               placeholder={v.inboundIds.length ? undefined : t('همه‌ی اینباندهای پروفایل', 'All inbounds of the profile')}
@@ -386,9 +504,34 @@ function NodeModal({ node, onClose, onCreated }: { node?: Node; onClose: () => v
             />
           </SimpleGrid>
           <SimpleGrid cols={{ base: 2, xs: 4 }}>
-            <TextInput label={t('کشور', 'Country')} placeholder="DE" maxLength={2} classNames={{ input: 'ltr' }} value={v.country} onChange={(e) => setV({ ...v, country: e.currentTarget.value.toUpperCase() })} leftSection={<span>{flag(v.country)}</span>} />
-            <NumberInput label={t('ضریب ترافیک', 'Multiplier')} min={0} step={0.1} decimalScale={2} value={v.trafficMultiplier} onChange={(x) => setV({ ...v, trafficMultiplier: Number(x) || 0 })} error={fe('trafficMultiplier')} />
-            {!node && mode === 'auto' && <NumberInput label={t('پورت API نود', 'Node API port')} min={1} max={65535} value={v.apiPort} onChange={(x) => setV({ ...v, apiPort: Number(x) || 62050 })} error={fe('apiPort')} />}
+            <TextInput
+              label={t('کشور', 'Country')}
+              placeholder="DE"
+              maxLength={2}
+              classNames={{ input: 'ltr' }}
+              value={v.country}
+              onChange={(e) => setV({ ...v, country: e.currentTarget.value.toUpperCase() })}
+              leftSection={<span>{flag(v.country)}</span>}
+            />
+            <NumberInput
+              label={t('ضریب ترافیک', 'Multiplier')}
+              min={0}
+              step={0.1}
+              decimalScale={2}
+              value={v.trafficMultiplier}
+              onChange={(x) => setV({ ...v, trafficMultiplier: Number(x) || 0 })}
+              error={fe('trafficMultiplier')}
+            />
+            {!node && mode === 'auto' && (
+              <NumberInput
+                label={t('پورت API نود', 'Node API port')}
+                min={1}
+                max={65535}
+                value={v.apiPort}
+                onChange={(x) => setV({ ...v, apiPort: Number(x) || 62050 })}
+                error={fe('apiPort')}
+              />
+            )}
             <NumberInput label={t('ترتیب', 'Order')} value={v.sortOrder} onChange={(x) => setV({ ...v, sortOrder: Number(x) || 0 })} />
           </SimpleGrid>
           <TextInput label={t('یادداشت', 'Note')} value={v.note} onChange={(e) => setV({ ...v, note: e.currentTarget.value })} />
@@ -423,11 +566,16 @@ function SetupModal({ node, onClose }: { node: Node; onClose: () => void }) {
             <Stepper.Step label={t('اجرای دستور روی سرور', 'Run the command on the server')} />
             <Stepper.Step label={t('متصل', 'Connected')} />
           </Stepper>
-          <Text size="sm">{t('روی سرور نود، به‌عنوان root، این دستور را بزن (Debian یا Ubuntu):', 'On the node server, as root, run (Debian or Ubuntu):')}</Text>
+          <Text size="sm">
+            {t('روی سرور نود، به‌عنوان root، این دستور را بزن (Debian یا Ubuntu):', 'On the node server, as root, run (Debian or Ubuntu):')}
+          </Text>
           <CopyField label="" value={q.data.command} />
           <Box>
             <Text size="xs" c="dimmed">
-              {t('این دستور برنامه را نصب می‌کند، کلید و گواهی نود را می‌گذارد، سرویس را راه می‌اندازد و پورت را فقط برای IP پنل باز می‌کند. سؤالی نمی‌پرسد.', 'It installs the program, puts the node’s key and certificate in place, starts the service and opens the port to the panel only. It asks nothing.')}
+              {t(
+                'این دستور برنامه را نصب می‌کند، کلید و گواهی نود را می‌گذارد، سرویس را راه می‌اندازد و پورت را فقط برای IP پنل باز می‌کند. سؤالی نمی‌پرسد.',
+                'It installs the program, puts the node’s key and certificate in place, starts the service and opens the port to the panel only. It asks nothing.',
+              )}
             </Text>
             <Text size="xs" c="dimmed" mt={6}>
               {t('IP پنل که نود فقط به آن جواب می‌دهد: ', 'Panel IP the node answers: ')}
@@ -459,4 +607,3 @@ function SetupModal({ node, onClose }: { node: Node; onClose: () => void }) {
     </Modal>
   );
 }
-

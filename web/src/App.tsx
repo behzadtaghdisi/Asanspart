@@ -19,6 +19,7 @@ const Account = lazy(() => import('./pages/Account'));
 const Outbounds = lazy(() => import('./pages/Outbounds'));
 const Routing = lazy(() => import('./pages/Routing'));
 const Certificates = lazy(() => import('./pages/Certificates'));
+const Bot = lazy(() => import('./pages/Bot'));
 const SubSettings = lazy(() => import('./pages/SubSettings'));
 
 function Spinner() {
@@ -51,6 +52,7 @@ export function App() {
           <Route path="/outbounds" element={<Outbounds />} />
           <Route path="/routing" element={<Routing />} />
           <Route path="/certificates" element={<Certificates />} />
+          <Route path="/bot" element={<Bot />} />
           <Route path="/settings/subscription" element={<SubSettings />} />
           <Route path="*" element={<Navigate to="/" replace />} />
         </Routes>

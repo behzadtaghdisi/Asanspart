@@ -36,6 +36,10 @@ type Certificate struct {
 	// UsedBy names what uses the certificate: "panel", "subscription" and
 	// inbound tags.
 	UsedBy []string `json:"usedBy"`
+	// SHA256 is the hex SHA-256 of the leaf certificate, for clients that
+	// pin it; SelfSigned is true when no authority signed it.
+	SHA256     string `json:"sha256,omitempty"`
+	SelfSigned bool   `json:"selfSigned"`
 }
 
 // CertificateInput creates a certificate.
@@ -55,13 +59,20 @@ type CertificateInput struct {
 }
 
 const certSelect = `SELECT id, name, domains, method, node_id, email, dns_token IS NOT NULL, not_after, issuer, auto_renew,
-	status, last_error, log, issued_at, created_at FROM certificates`
+	status, last_error, log, issued_at, created_at, cert_pem FROM certificates`
 
 func scanCert(row pgx.Row) (*Certificate, error) {
 	var c Certificate
+	var pemText *string
 	err := row.Scan(&c.ID, &c.Name, &c.Domains, &c.Method, &c.NodeID, &c.Email, &c.HasToken, &c.NotAfter, &c.Issuer,
-		&c.AutoRenew, &c.Status, &c.LastError, &c.Log, &c.IssuedAt, &c.CreatedAt)
+		&c.AutoRenew, &c.Status, &c.LastError, &c.Log, &c.IssuedAt, &c.CreatedAt, &pemText)
 	c.UsedBy = []string{}
+	c.SelfSigned = c.Method == "self-signed"
+	if pemText != nil {
+		if info, ierr := certs.Inspect(*pemText, ""); ierr == nil {
+			c.SHA256, c.SelfSigned = info.SHA256, c.SelfSigned || info.SelfSigned
+		}
+	}
 	return &c, err
 }
 

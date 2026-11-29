@@ -93,6 +93,26 @@ func (s *Server) certificateRoutes() {
 		restart := (set.PanelCertID != nil && !s.opt.PanelTLS) || (set.SubCertID != nil && s.opt.SubListen != "" && !s.opt.SubTLS)
 		return map[string]any{"settings": set, "restartNeeded": restart}, nil
 	}))
+	m.HandleFunc("GET /api/settings/listeners", s.authed(func(r *http.Request, a *core.Actor) (any, error) {
+		if err := s.svc.CanManageInbounds(a); err != nil {
+			return nil, err
+		}
+		set, err := s.svc.ListenerSettings(r.Context())
+		return map[string]any{"settings": set, "running": map[string]any{"subListen": s.opt.SubListen, "subBaseUrl": s.opt.SubBaseURL,
+			"panelListen": s.opt.PanelListen, "subTls": s.opt.SubTLS}}, err
+	}))
+	m.HandleFunc("PUT /api/settings/listeners", s.authed(func(r *http.Request, a *core.Actor) (any, error) {
+		var in core.ListenerSettings
+		if err := decode(r, &in); err != nil {
+			return nil, err
+		}
+		set, err := s.svc.SaveListenerSettings(r.Context(), a, in, s.opt.PanelListen)
+		if err != nil {
+			return nil, err
+		}
+		restart := (set.SubListen != nil && *set.SubListen != s.opt.SubListen) || (set.SubBaseURL != nil && *set.SubBaseURL != s.opt.SubBaseURL)
+		return map[string]any{"settings": set, "restartNeeded": restart}, nil
+	}))
 	// The panel exits and its service manager (systemd) starts it again.
 	m.HandleFunc("POST /api/system/restart", s.authed(func(r *http.Request, a *core.Actor) (any, error) {
 		if !a.Owner {
