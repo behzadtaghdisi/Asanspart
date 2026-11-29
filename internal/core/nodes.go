@@ -4,6 +4,7 @@ import (
 	"context"
 	"encoding/json"
 	"errors"
+	"github.com/behzadtaghdisi/asanspart/internal/node/psiphon"
 	"net"
 	"strings"
 	"time"
@@ -45,18 +46,20 @@ type Node struct {
 	// Stopped is true when Xray on the node is stopped because the node is
 	// switched off.
 	Stopped bool `json:"stopped"`
+	// Psiphon is the state of the node's Psiphon tunnels.
+	Psiphon []psiphon.Status `json:"psiphon,omitempty"`
 }
 
 const nodeSelect = `SELECT n.id, n.name, n.address, n.api_port, n.country, n.traffic_multiplier, n.enabled, n.profile_id,
 	array(SELECT ni.inbound_id FROM node_inbounds ni WHERE ni.node_id = n.id ORDER BY ni.inbound_id),
 	n.note, n.sort_order, n.connected, n.last_seen_at, n.last_error, n.xray_version, n.node_version,
-	n.traffic_up_bytes, n.traffic_down_bytes, n.online_users, n.created_at, n.system, n.identity IS NOT NULL, n.stopped FROM nodes n`
+	n.traffic_up_bytes, n.traffic_down_bytes, n.online_users, n.created_at, n.system, n.identity IS NOT NULL, n.stopped, n.psiphon FROM nodes n`
 
 func scanNode(row pgx.Row) (*Node, error) {
 	var n Node
 	err := row.Scan(&n.ID, &n.Name, &n.Address, &n.APIPort, &n.Country, &n.TrafficMultiplier, &n.Enabled, &n.ProfileID,
 		&n.InboundIDs, &n.Note, &n.SortOrder, &n.Connected, &n.LastSeenAt, &n.LastError, &n.XrayVersion, &n.NodeVersion,
-		&n.TrafficUpBytes, &n.TrafficDownBytes, &n.OnlineUsers, &n.CreatedAt, &n.System, &n.Managed, &n.Stopped)
+		&n.TrafficUpBytes, &n.TrafficDownBytes, &n.OnlineUsers, &n.CreatedAt, &n.System, &n.Managed, &n.Stopped, &n.Psiphon)
 	if n.InboundIDs == nil {
 		n.InboundIDs = []int64{}
 	}
@@ -261,7 +264,7 @@ func (s *Service) UpdateNode(ctx context.Context, a *Actor, id int64, in NodeInp
 			return uniqueViolation(err, "name", "a node with this name already exists")
 		}
 		if key != nil {
-			if _, err := tx.Exec(ctx, `UPDATE nodes SET api_port = $2, cert_sha256 = $3, secret = $4, traffic_batch = 0, identity = NULL WHERE id = $1`,
+			if _, err := tx.Exec(ctx, `UPDATE nodes SET api_port = $2, cert_sha256 = $3, secret = $4, traffic_batch = 0, traffic_epoch = '', identity = NULL WHERE id = $1`,
 				id, key.Port, key.CertSHA256, s.Box.Seal(key.Secret)); err != nil {
 				return err
 			}

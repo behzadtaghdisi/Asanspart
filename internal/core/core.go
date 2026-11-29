@@ -269,3 +269,9 @@ func audit(ctx context.Context, q querier, a *Actor, action, targetType string, 
 		VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9)`, adminID, name, action, targetType, id, targetName, details, ip, via)
 	return err
 }
+
+// Invalid returns an error the API shows to the user as a bad request.
+func Invalid(field, code, msg string) *Error { return errInvalid(field, code, msg) }
+
+// Forbidden returns an error the API shows as forbidden.
+func Forbidden(msg string) *Error { return errForbidden(msg) }

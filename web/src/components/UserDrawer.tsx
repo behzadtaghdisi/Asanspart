@@ -11,7 +11,7 @@ import { del, get, patch, post } from '../lib/api';
 import { useCan, useMe } from '../lib/auth';
 import { GB, useI18n } from '../lib/i18n';
 import { useAction, useGroups, usePlans, useResetLabels } from '../lib/queries';
-import type { User } from '../lib/types';
+import type { User, UserConnection } from '../lib/types';
 import { Copy, CopyField, GBInput, KV, QR, StatusBadge, usageColor } from './ui';
 import { UserForm, patchBody } from './UserForm';
 
@@ -266,6 +266,19 @@ export function UserDrawer({ userId, onClose }: { userId: number | null; onClose
                   <KV label={t('دستگاه / IP', 'Devices / IPs')}>
                     {u.deviceLimit ? i.num(u.deviceLimit) : '∞'} / {u.ipLimit ? i.num(u.ipLimit) : '∞'}
                   </KV>
+                  {u.ipLimitHits > 0 && (
+                    <KV label={t('رد شده به‌خاطر محدودیت IP', 'Refused for the IP limit')}>
+                      <Text span size="sm" c="orange.4" fw={700}>
+                        {i.num(u.ipLimitHits)}
+                      </Text>
+                      {u.ipLimitHitAt && (
+                        <Text span c="dimmed" size="xs">
+                          {' · '}
+                          {i.ago(u.ipLimitHitAt)}
+                        </Text>
+                      )}
+                    </KV>
+                  )}
                   <KV label={t('سرعت', 'Speed')}>
                     {u.speedDownMbps || u.speedUpMbps ? `↓${i.num(u.speedDownMbps)} ↑${i.num(u.speedUpMbps)} Mbps` : t('نامحدود', 'Unlimited')}
                   </KV>
@@ -285,6 +298,7 @@ export function UserDrawer({ userId, onClose }: { userId: number | null; onClose
                     </KV>
                   )}
                 </Box>
+                <LiveConnections userId={u.id} limit={u.ipLimit} />
                 <Divider label={t('شناسه‌ها', 'Credentials')} labelPosition="center" />
                 <SimpleGrid cols={1} spacing="xs">
                   <CopyField label="UUID (VLESS / VMess)" value={u.vlessUuid} />
@@ -389,5 +403,47 @@ function ExtendModal({ user, opened, onClose }: { user: User; opened: boolean; o
         </Group>
       </Stack>
     </Modal>
+  );
+}
+
+/** Where the user is connected from right now, per node. */
+function LiveConnections({ userId, limit }: { userId: number; limit: number }) {
+  const i = useI18n();
+  const { t } = i;
+  const q = useQuery({ queryKey: ['users', userId, 'connections'], queryFn: () => get<UserConnection[]>(`/users/${userId}/connections`), refetchInterval: 10_000 });
+  const all = new Set((q.data ?? []).flatMap((c) => c.ips));
+  return (
+    <Box className="live-box">
+      <Group justify="space-between" mb={6}>
+        <Group gap={6}>
+          <span className={`live-dot${all.size ? ' on' : ''}`} />
+          <Text size="sm" fw={700}>
+            {t('اتصال‌های الان', 'Connected now')}
+          </Text>
+        </Group>
+        <Badge variant="light" color={limit && all.size >= limit ? 'orange' : 'teal'}>
+          {limit ? t(`${i.num(all.size)} از ${i.num(limit)} IP`, `${all.size} of ${limit} IPs`) : t(`${i.num(all.size)} IP`, `${all.size} IPs`)}
+        </Badge>
+      </Group>
+      {q.data && q.data.length === 0 && (
+        <Text size="xs" c="dimmed">
+          {t('الان به هیچ نودی وصل نیست', 'Not connected to any node right now')}
+        </Text>
+      )}
+      {(q.data ?? []).map((c) => (
+        <Group key={c.nodeId} justify="space-between" py={4} wrap="nowrap">
+          <Text size="xs" c="dimmed">
+            {c.nodeName ?? `#${c.nodeId}`}
+          </Text>
+          <Group gap={4} justify="flex-end">
+            {c.ips.map((ip) => (
+              <Badge key={ip} size="sm" variant="outline" className="ltr" style={{ textTransform: 'none' }}>
+                {ip}
+              </Badge>
+            ))}
+          </Group>
+        </Group>
+      ))}
+    </Box>
   );
 }

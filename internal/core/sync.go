@@ -28,6 +28,8 @@ type NodeTarget struct {
 	Key        nodeapi.Key
 	Multiplier float64
 	Batch      uint64
+	// Epoch names the node's traffic log Batch belongs to.
+	Epoch string
 	// Enabled is false for a node switched off in the panel: the syncer
 	// stops its Xray.
 	Enabled bool
@@ -39,7 +41,7 @@ var ErrNodeNotFound = errNotFound("node")
 // NodeTargets returns every node, switched off ones too, so the syncer can
 // keep them stopped.
 func (s *Service) NodeTargets(ctx context.Context) ([]NodeTarget, error) {
-	rows, err := s.DB.Query(ctx, `SELECT id, name, address, api_port, cert_sha256, secret, traffic_multiplier, traffic_batch, enabled
+	rows, err := s.DB.Query(ctx, `SELECT id, name, address, api_port, cert_sha256, secret, traffic_multiplier, traffic_batch, enabled, traffic_epoch
 		FROM nodes ORDER BY id`)
 	if err != nil {
 		return nil, err
@@ -50,7 +52,7 @@ func (s *Service) NodeTargets(ctx context.Context) ([]NodeTarget, error) {
 		var t NodeTarget
 		var sealed string
 		var batch int64
-		if err := rows.Scan(&t.ID, &t.Name, &t.Address, &t.Key.Port, &t.Key.CertSHA256, &sealed, &t.Multiplier, &batch, &t.Enabled); err != nil {
+		if err := rows.Scan(&t.ID, &t.Name, &t.Address, &t.Key.Port, &t.Key.CertSHA256, &sealed, &t.Multiplier, &batch, &t.Enabled, &t.Epoch); err != nil {
 			return nil, err
 		}
 		secret, err := s.Box.Open(sealed)
@@ -141,6 +143,9 @@ func (s *Service) DesiredState(ctx context.Context, nodeID int64) (engine.State,
 	if err != nil {
 		return engine.State{}, "", err
 	}
+	if filtered, err = s.injectCertificates(ctx, filtered); err != nil {
+		return engine.State{}, "", err
+	}
 	st := engine.State{Config: filtered, Clients: map[string][]xrayconf.Client{}}
 	for _, tag := range tagOf {
 		st.Clients[tag] = []xrayconf.Client{}
@@ -217,33 +222,79 @@ func (s *Service) RecordNodeStatus(ctx context.Context, nodeID int64, st *nodeap
 		return err
 	}
 	_, err := s.DB.Exec(ctx, `UPDATE nodes SET connected = true, last_seen_at = $2, last_error = $3, xray_version = $4,
-		node_version = $5, state_hash = $6, system = $7, stopped = $8 WHERE id = $1`, nodeID, s.now(), st.LastError, st.XrayVersion, st.Version,
-		st.StateHash, st.System, st.Stopped)
+		node_version = $5, state_hash = $6, system = $7, stopped = $8, psiphon = $9 WHERE id = $1`, nodeID, s.now(), st.LastError, st.XrayVersion, st.Version,
+		st.StateHash, st.System, st.Stopped, st.Psiphon)
 	return err
 }
 
-// TrafficReport is a batch of traffic from a node.
+// TrafficReport is the traffic a node has not had saved yet.
 type TrafficReport struct {
-	Batch  uint64
-	Users  map[int64]engine.Traffic
-	Online map[int64][]string
+	// Epoch names the node's traffic log and Batches are its unsaved
+	// batches. Nodes before batches send no epoch, only Batch (the newest
+	// number) and Users (the traffic since the last saved report).
+	Epoch   string
+	Batches []nodeapi.TrafficBatch
+	Batch   uint64
+	Users   map[int64]engine.Traffic
+	Online  map[int64][]string
+	// IPRejected counts connections the node refused per user for their
+	// address limit.
+	IPRejected map[int64]int
 }
 
-// ApplyTraffic saves a node's traffic batch once: it charges each user with
-// the node's multiplier, starts the days of users on hold at their first
-// connection, updates statuses, charges usage-mode pools and records hourly
-// usage. A batch number seen before is ignored.
+// ApplyTraffic saves a node's traffic once: each batch number is counted
+// once, so a batch sent again, or by two overlapping syncs, is not charged
+// twice. It charges each user with the node's multiplier, starts the days of
+// users on hold at their first connection, updates statuses, charges
+// usage-mode pools and records hourly usage.
 func (s *Service) ApplyTraffic(ctx context.Context, nodeID int64, r TrafficReport) error {
 	return s.inTx(ctx, func(tx pgx.Tx) error {
 		var stored int64
+		var storedEpoch string
 		var mult float64
-		if err := tx.QueryRow(ctx, "SELECT traffic_batch, traffic_multiplier FROM nodes WHERE id = $1 FOR UPDATE", nodeID).Scan(&stored, &mult); err != nil {
+		if err := tx.QueryRow(ctx, "SELECT traffic_batch, traffic_epoch, traffic_multiplier FROM nodes WHERE id = $1 FOR UPDATE",
+			nodeID).Scan(&stored, &storedEpoch, &mult); err != nil {
 			if errors.Is(err, pgx.ErrNoRows) {
 				return errNotFound("node")
 			}
 			return err
 		}
-		if uint64(stored) == r.Batch {
+		newest, epoch := uint64(stored), storedEpoch
+		traffic := map[int64]engine.Traffic{}
+		if r.Epoch == "" {
+			if uint64(stored) != r.Batch {
+				traffic, newest = r.Users, r.Batch
+			}
+		} else {
+			// A log the panel has not seen (a reinstalled node) starts from
+			// nothing. A panel that knew the node before epochs counted in
+			// the same log, so its number holds.
+			base := uint64(stored)
+			if storedEpoch != "" && storedEpoch != r.Epoch {
+				base, newest = 0, 0
+			}
+			for _, b := range r.Batches {
+				if b.N <= base {
+					continue
+				}
+				for id, t := range b.Users {
+					x := traffic[id]
+					x.Up += t.Up
+					x.Down += t.Down
+					traffic[id] = x
+				}
+				newest = max(newest, b.N)
+			}
+			epoch = r.Epoch
+		}
+		r.Users = traffic
+		for id, n := range r.IPRejected {
+			if _, err := tx.Exec(ctx, "UPDATE users SET ip_limit_hits = ip_limit_hits + $2, ip_limit_hit_at = $3 WHERE id = $1",
+				id, n, s.now()); err != nil {
+				return err
+			}
+		}
+		if len(traffic) == 0 && len(r.Online) == 0 && newest == uint64(stored) && epoch == storedEpoch {
 			return nil
 		}
 		now := s.now()
@@ -339,8 +390,8 @@ func (s *Service) ApplyTraffic(ctx context.Context, nodeID int64, r TrafficRepor
 			}
 		}
 		_, err := tx.Exec(ctx, `UPDATE nodes SET traffic_batch = $2, traffic_up_bytes = traffic_up_bytes + $3,
-			traffic_down_bytes = traffic_down_bytes + $4, online_users = $5 WHERE id = $1`,
-			nodeID, int64(r.Batch), realUp, realDown, len(r.Online))
+			traffic_down_bytes = traffic_down_bytes + $4, online_users = $5, traffic_epoch = $6 WHERE id = $1`,
+			nodeID, int64(newest), realUp, realDown, len(r.Online), epoch)
 		return err
 	})
 }
@@ -488,4 +539,34 @@ func (s *Service) runNextPlans(ctx context.Context, now time.Time) error {
 		}
 	}
 	return nil
+}
+
+// ConnectedNodes returns the nodes that answered the last sync and run Xray,
+// for tests and tools that need a node; the first is the oldest.
+func (s *Service) ConnectedNodes(ctx context.Context) ([]NodeTarget, error) {
+	targets, err := s.NodeTargets(ctx)
+	if err != nil {
+		return nil, err
+	}
+	rows, err := s.DB.Query(ctx, "SELECT id FROM nodes WHERE connected AND enabled AND NOT stopped")
+	if err != nil {
+		return nil, err
+	}
+	up := map[int64]bool{}
+	for rows.Next() {
+		var id int64
+		if err := rows.Scan(&id); err != nil {
+			rows.Close()
+			return nil, err
+		}
+		up[id] = true
+	}
+	rows.Close()
+	var out []NodeTarget
+	for _, t := range targets {
+		if up[t.ID] {
+			out = append(out, t)
+		}
+	}
+	return out, nil
 }

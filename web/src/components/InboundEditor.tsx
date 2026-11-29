@@ -6,7 +6,9 @@ import {
   IconArrowsShuffle, IconBraces, IconKey, IconLock, IconPlus, IconRadar, IconRefresh, IconSettings, IconTrash, IconWand,
 } from '@tabler/icons-react';
 import { useEffect, useState } from 'react';
-import { post } from '../lib/api';
+import { useQuery } from '@tanstack/react-query';
+import { get, post } from '../lib/api';
+import type { Certificate } from '../lib/types';
 import { notifyError } from '../lib/errors';
 import { useI18n } from '../lib/i18n';
 import { AreaF, MultiF, NumF, SelectF, SwitchF, TagsF, TextF, getPath, removePath, setPath, type Json } from './form/bind';
@@ -57,7 +59,7 @@ export function problems(raw: Json, t: (fa: string, en: string) => string): stri
     const certs: Json[] = getPath(raw, 'streamSettings.tlsSettings.certificates') ?? [];
     if (!certs.length) p.push(t('حداقل یک گواهی لازم است', 'At least one certificate is needed'));
     certs.forEach((c, k) => {
-      const ok = (c.certificateFile && c.keyFile) || (c.certificate?.length && c.key?.length);
+      const ok = c._aspCertId > 0 || (c.certificateFile && c.keyFile) || (c.certificate?.length && c.key?.length);
       if (!ok) p.push(t(`گواهی ${k + 1} ناقص است`, `Certificate ${k + 1} is incomplete`));
     });
   }
@@ -688,7 +690,10 @@ function SecurityTab({ sec, net, ...b }: TabProps & { sec: string; net: string }
 function CertEditor({ index, value, onChange, onRemove }: { index: number; value: Json; onChange: (v: Json) => void; onRemove: () => void }) {
   const { t } = useI18n();
   const b = { value, onChange };
-  const mode = value.certificateFile !== undefined || value.keyFile !== undefined ? 'path' : 'content';
+  const certs = useQuery({ queryKey: ['certificates'], queryFn: () => get<Certificate[]>('/certificates') });
+  const mode = value._aspCertId !== undefined ? 'panel' : value.certificateFile !== undefined || value.keyFile !== undefined ? 'path' : 'content';
+  const bare = (v: Json) => removePath(removePath(removePath(removePath(removePath(v, 'certificate'), 'key'), 'certificateFile'), 'keyFile'), '_aspCertId');
+  const valid = (certs.data ?? []).filter((c) => c.status === 'valid');
   return (
     <Box p="sm" style={{ border: '1px solid var(--asp-border)', borderRadius: 12 }}>
       <Group justify="space-between" mb="xs">
@@ -699,8 +704,17 @@ function CertEditor({ index, value, onChange, onRemove }: { index: number; value
           <SegmentedControl
             size="xs"
             value={mode}
-            onChange={(m) => onChange(m === 'path' ? { ...removePath(removePath(value, 'certificate'), 'key'), certificateFile: '', keyFile: '' } : removePath(removePath(value, 'certificateFile'), 'keyFile'))}
+            onChange={(m) =>
+              onChange(
+                m === 'path'
+                  ? { ...bare(value), certificateFile: '', keyFile: '' }
+                  : m === 'panel'
+                    ? { ...bare(value), _aspCertId: valid[0]?.id ?? 0 }
+                    : bare(value),
+              )
+            }
             data={[
+              { value: 'panel', label: t('از پنل', 'From the panel') },
               { value: 'content', label: t('متن فایل', 'File content') },
               { value: 'path', label: t('مسیر روی نود', 'Path on node') },
             ]}
@@ -711,7 +725,17 @@ function CertEditor({ index, value, onChange, onRemove }: { index: number; value
         </Group>
       </Group>
       <Stack gap="sm">
-        {mode === 'path' ? (
+        {mode === 'panel' ? (
+          <Select
+            label={t('گواهی', 'Certificate')}
+            description={t('از صفحه‌ی «گواهی‌ها»؛ به نود فرستاده و بعد از هر تمدید به‌روز می‌شود', 'From the “Certificates” page; sent to nodes and updated after each renewal')}
+            data={valid.map((c) => ({ value: String(c.id), label: `${c.name} · ${c.domains.join(', ')}` }))}
+            value={value._aspCertId ? String(value._aspCertId) : null}
+            onChange={(v) => onChange(setPath(value, '_aspCertId', v ? Number(v) : 0))}
+            error={!value._aspCertId ? t('یک گواهی انتخاب کن (یا اول در صفحه‌ی گواهی‌ها بگیر)', 'Pick a certificate (or get one on the Certificates page first)') : undefined}
+            allowDeselect={false}
+          />
+        ) : mode === 'path' ? (
           <SimpleGrid cols={{ base: 1, sm: 2 }}>
             <TextF {...b} path="certificateFile" label={t('مسیر گواهی', 'Certificate path')} placeholder="/etc/letsencrypt/live/DOMAIN/fullchain.pem" mono />
             <TextF {...b} path="keyFile" label={t('مسیر کلید', 'Key path')} placeholder="/etc/letsencrypt/live/DOMAIN/privkey.pem" mono />

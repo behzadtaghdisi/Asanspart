@@ -4,6 +4,8 @@ import (
 	"context"
 	"fmt"
 	"net"
+	"os"
+	"path/filepath"
 	"strings"
 	"testing"
 	"time"
@@ -108,31 +110,43 @@ func TestAgentAPI(t *testing.T) {
 	a.mu.Lock()
 	a.pending[5] = engine.Traffic{Up: 10, Down: 20}
 	a.mu.Unlock()
-	t1, err := c.Traffic(ctx, 0)
-	if err != nil || t1.Users[5].Down != 20 {
+	t1, err := c.Traffic(ctx, nodeapi.TrafficRequest{})
+	if err != nil || t1.Users[5].Down != 20 || len(t1.Batches) != 1 || t1.Epoch == "" {
 		t.Fatalf("traffic %+v %v", t1, err)
 	}
-	t2, _ := c.Traffic(ctx, t1.Batch-1) // the panel did not save t1
-	if t2.Users[5].Down != 20 || t2.Batch != t1.Batch+1 {
-		t.Fatalf("unsaved batch must come again: %+v", t2)
-	}
-	// Traffic the node collects between two reports goes in the next one,
-	// and acknowledging the earlier report does not drop it.
+	ack := func(n uint64) nodeapi.TrafficRequest { return nodeapi.TrafficRequest{Ack: n, AckEpoch: t1.Epoch} }
+	// The panel did not save t1. A batch never changes, so the panel can
+	// tell what it already counted.
 	a.mu.Lock()
 	a.pending[7] = engine.Traffic{Up: 3, Down: 4}
 	a.mu.Unlock()
-	t3, _ := c.Traffic(ctx, t2.Batch)
-	if len(t3.Users) != 1 || t3.Users[7].Down != 4 {
-		t.Fatalf("traffic collected after a report: %+v", t3)
+	t2, _ := c.Traffic(ctx, ack(t1.Batch-1))
+	if len(t2.Batches) != 2 || t2.Batches[0].N != t1.Batch || t2.Batches[0].Users[5].Down != 20 || t2.Batches[1].Users[7].Down != 4 {
+		t.Fatalf("unsaved batch must come again unchanged: %+v", t2)
 	}
-	t4, _ := c.Traffic(ctx, t3.Batch)
-	if len(t4.Users) != 0 {
-		t.Fatalf("acknowledged traffic sent again: %+v", t4)
+	if t2.Users[5].Down != 20 || t2.Users[7].Down != 4 || t2.Batch != t1.Batch+1 {
+		t.Fatalf("totals for older panels: %+v", t2)
+	}
+	// Acknowledging t1 drops only t1.
+	t3, _ := c.Traffic(ctx, ack(t1.Batch))
+	if len(t3.Batches) != 1 || t3.Batches[0].N != t2.Batch {
+		t.Fatalf("after acknowledging the first batch: %+v", t3)
+	}
+	// An acknowledgement from another log (the panel knew an earlier install
+	// of this node) drops nothing.
+	t4, _ := c.Traffic(ctx, nodeapi.TrafficRequest{Ack: t3.Batch + 100, AckEpoch: "other"})
+	if len(t4.Batches) != 1 {
+		t.Fatalf("an ack from another log dropped traffic: %+v", t4)
+	}
+	t5, _ := c.Traffic(ctx, ack(t4.Batch))
+	if len(t5.Batches) != 0 || len(t5.Users) != 0 {
+		t.Fatalf("acknowledged traffic sent again: %+v", t5)
 	}
 
 	// Unsaved traffic and the last state survive a restart of the node.
 	a.mu.Lock()
-	a.sent[8] = engine.Traffic{Up: 5, Down: 6}
+	a.batch++
+	a.batches = append(a.batches, nodeapi.TrafficBatch{N: a.batch, Users: map[int64]engine.Traffic{8: {Up: 5, Down: 6}}})
 	a.pending[6] = engine.Traffic{Up: 1, Down: 2}
 	a.save()
 	a.mu.Unlock()
@@ -144,8 +158,21 @@ func TestAgentAPI(t *testing.T) {
 	if restarted.stateHash != "" && restarted.engine.Running() {
 		t.Log("state restored while the first agent still holds the port") // the port is busy in this test
 	}
-	if restarted.pending[6].Down != 2 || restarted.sent[8].Down != 6 || restarted.batch != t4.Batch {
-		t.Fatalf("traffic not restored: %+v %+v batch %d", restarted.sent, restarted.pending, restarted.batch)
+	if restarted.pending[6].Down != 2 || len(restarted.batches) != 1 || restarted.batches[0].Users[8].Down != 6 ||
+		restarted.batch != t5.Batch+1 || restarted.epoch != t1.Epoch {
+		t.Fatalf("traffic not restored: %+v %+v batch %d", restarted.batches, restarted.pending, restarted.batch)
+	}
+
+	// A traffic file from a node before batches: its unacknowledged report
+	// becomes a batch with the same number.
+	legacy := t.TempDir()
+	if _, err := Init(legacy, apiPort); err != nil {
+		t.Fatal(err)
+	}
+	os.WriteFile(filepath.Join(legacy, trafficFile), []byte(`{"batch":41,"sent":{"3":{"up":1,"down":2}},"pending":{"4":{"up":5,"down":5}}}`), 0o600) //nolint:errcheck
+	old, _ := New(Config{DataDir: legacy})
+	if len(old.batches) != 1 || old.batches[0].N != 41 || old.batches[0].Users[3].Down != 2 || old.pending[4].Up != 5 || old.epoch == "" {
+		t.Fatalf("legacy traffic: %+v %+v", old.batches, old.pending)
 	}
 
 	// A node with no saved traffic does not start at report number 0.
@@ -172,8 +199,9 @@ func TestPanelAddressAllowList(t *testing.T) {
 		t.Fatal(err)
 	}
 	ctx, cancel := context.WithCancel(context.Background())
-	defer cancel()
-	go a.Run(ctx) //nolint:errcheck
+	done := make(chan struct{})
+	defer func() { cancel(); <-done }()
+	go func() { a.Run(ctx); close(done) }() //nolint:errcheck
 	time.Sleep(200 * time.Millisecond)
 	if _, err := client.New("127.0.0.1", key).Status(context.Background()); err == nil || !strings.Contains(err.Error(), "not allowed") {
 		t.Fatalf("a call from outside the allowed range: %v", err)

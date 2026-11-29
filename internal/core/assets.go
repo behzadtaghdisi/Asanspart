@@ -31,6 +31,9 @@ const MaxAssetBytes = 128 << 20
 
 var assetNameRe = regexp.MustCompile(`^[A-Za-z0-9][A-Za-z0-9._-]{0,63}$`)
 
+// CanManageInbounds reports whether a may change profiles and outbounds.
+func (s *Service) CanManageInbounds(a *Actor) error { return s.canManageInbounds(a) }
+
 func (s *Service) canManageInbounds(a *Actor) error {
 	if a.Scope(policy.InboundsManage) == policy.ScopeNone {
 		return errForbidden("you may not manage inbounds")

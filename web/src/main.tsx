@@ -1,22 +1,30 @@
-import '@fontsource-variable/vazirmatn';
-import '@mantine/core/styles.css';
-import '@mantine/notifications/styles.css';
-import './styles.css';
+import "@fontsource-variable/vazirmatn";
+import "@mantine/core/styles.css";
+import "@mantine/notifications/styles.css";
+import "./styles.css";
 
-import { DirectionProvider, MantineProvider, localStorageColorSchemeManager, useDirection } from '@mantine/core';
-import { ModalsProvider } from '@mantine/modals';
-import { Notifications } from '@mantine/notifications';
-import { QueryClient, QueryClientProvider } from '@tanstack/react-query';
-import { StrictMode, useEffect } from 'react';
-import { createRoot } from 'react-dom/client';
-import { BrowserRouter } from 'react-router';
-import { App } from './App';
-import { BASE } from './lib/api';
-import { I18nProvider, useI18n } from './lib/i18n';
-import { resolver, theme } from './theme';
+import {
+  DirectionProvider,
+  MantineProvider,
+  localStorageColorSchemeManager,
+  useDirection,
+} from "@mantine/core";
+import { ModalsProvider } from "@mantine/modals";
+import { Notifications } from "@mantine/notifications";
+import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
+import { StrictMode, useEffect, useMemo } from "react";
+import { createRoot } from "react-dom/client";
+import { BrowserRouter } from "react-router";
+import { App } from "./App";
+import { BASE } from "./lib/api";
+import { I18nProvider, useI18n } from "./lib/i18n";
+import { AccentProvider, useAccent } from "./lib/accent";
+import { makeResolver, makeTheme } from "./theme";
 
 const queryClient = new QueryClient({
-  defaultOptions: { queries: { retry: 1, staleTime: 10_000, refetchOnWindowFocus: false } },
+  defaultOptions: {
+    queries: { retry: 1, staleTime: 10_000, refetchOnWindowFocus: false },
+  },
 });
 
 function DirSync() {
@@ -28,6 +36,13 @@ function DirSync() {
 
 function Root() {
   const { dir, lang } = useI18n();
+  const { accent } = useAccent();
+  const theme = useMemo(() => makeTheme(accent), [accent]);
+  const resolver = useMemo(() => makeResolver(accent), [accent]);
+  useEffect(
+    () => document.documentElement.setAttribute("data-accent", accent),
+    [accent],
+  );
   return (
     <DirectionProvider initialDirection={dir} detectDirection={false}>
       <DirSync />
@@ -35,11 +50,20 @@ function Root() {
         theme={theme}
         cssVariablesResolver={resolver}
         defaultColorScheme="dark"
-        colorSchemeManager={localStorageColorSchemeManager({ key: 'asp-color-scheme' })}
+        colorSchemeManager={localStorageColorSchemeManager({
+          key: "asp-color-scheme",
+        })}
       >
-        <Notifications position={dir === 'rtl' ? 'bottom-left' : 'bottom-right'} />
-        <ModalsProvider labels={{ confirm: lang === 'fa' ? 'تأیید' : 'Confirm', cancel: lang === 'fa' ? 'انصراف' : 'Cancel' }}>
-          <BrowserRouter basename={BASE || '/'}>
+        <Notifications
+          position={dir === "rtl" ? "bottom-left" : "bottom-right"}
+        />
+        <ModalsProvider
+          labels={{
+            confirm: lang === "fa" ? "تأیید" : "Confirm",
+            cancel: lang === "fa" ? "انصراف" : "Cancel",
+          }}
+        >
+          <BrowserRouter basename={BASE || "/"}>
             <App />
           </BrowserRouter>
         </ModalsProvider>
@@ -48,11 +72,13 @@ function Root() {
   );
 }
 
-createRoot(document.getElementById('root')!).render(
+createRoot(document.getElementById("root")!).render(
   <StrictMode>
     <QueryClientProvider client={queryClient}>
       <I18nProvider>
-        <Root />
+        <AccentProvider>
+          <Root />
+        </AccentProvider>
       </I18nProvider>
     </QueryClientProvider>
   </StrictMode>,

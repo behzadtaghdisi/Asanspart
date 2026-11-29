@@ -13,6 +13,7 @@ import (
 	"time"
 
 	"github.com/behzadtaghdisi/asanspart/internal/node/engine"
+	"github.com/behzadtaghdisi/asanspart/internal/node/psiphon"
 )
 
 // DefaultPort is the port a node's API listens on.
@@ -112,6 +113,31 @@ type Status struct {
 	Stopped bool `json:"stopped,omitempty"`
 	// Assets maps the files in the node's asset folder to their SHA-256.
 	Assets map[string]string `json:"assets,omitempty"`
+	// Psiphon is the state of the node's Psiphon tunnels.
+	Psiphon []psiphon.Status `json:"psiphon,omitempty"`
+}
+
+// ProbeRequest is the body of POST /v1/probe: test an outbound from the
+// node, or a Psiphon tunnel to a country.
+type ProbeRequest struct {
+	Outbound json.RawMessage `json:"outbound,omitempty"`
+	// Psiphon tests a tunnel to this country ("" with PsiphonAny for any).
+	Psiphon    string `json:"psiphon,omitempty"`
+	PsiphonAny bool   `json:"psiphonAny,omitempty"`
+	TimeoutSec int    `json:"timeoutSec,omitempty"`
+}
+
+// ACMERequest is the body of POST /v1/acme: answer an ACME HTTP-01
+// challenge on the node's port 80 (an empty KeyAuth stops answering it).
+type ACMERequest struct {
+	Token   string `json:"token"`
+	KeyAuth string `json:"keyAuth"`
+}
+
+// WarpRequest is the body of POST /v1/warp: register a WARP device from the
+// node's network.
+type WarpRequest struct {
+	License string `json:"license,omitempty"`
 }
 
 // ApplyRequest is the body of POST /v1/apply.
@@ -134,18 +160,83 @@ type ApplyResponse struct {
 	Hash string `json:"hash"`
 }
 
-// TrafficRequest is the body of POST /v1/traffic. Ack is the last batch the
-// panel has saved; the node forgets it and returns what came since.
+// TrafficRequest is the body of POST /v1/traffic. Ack is the newest batch
+// the panel has saved from this node's traffic log, AckEpoch names that log;
+// the node forgets every batch up to Ack and returns what came since.
 type TrafficRequest struct {
-	Ack uint64 `json:"ack"`
+	Ack      uint64 `json:"ack"`
+	AckEpoch string `json:"ackEpoch,omitempty"`
+	// Limits updates the limits the node enforces on its own.
+	Limits *LimitsUpdate `json:"limits,omitempty"`
 }
 
-// TrafficResponse is a batch of traffic the panel has not saved yet. It is
-// sent again, with newer traffic added, until the panel acknowledges it.
+// TrafficBatch is traffic counted between two reports. A batch never
+// changes: the panel saves each number once, so a batch sent twice is
+// counted once.
+type TrafficBatch struct {
+	N     uint64                   `json:"n"`
+	Users map[int64]engine.Traffic `json:"users"`
+}
+
+// TrafficResponse is the traffic the panel has not saved yet.
 type TrafficResponse struct {
+	// Batch and Users are for panels before batches: the newest batch
+	// number and the sum of all unsaved batches.
 	Batch  uint64                   `json:"batch"`
 	Users  map[int64]engine.Traffic `json:"users"`
 	Online map[int64][]string       `json:"online"`
+	// Epoch names the node's traffic log; it changes when the log starts
+	// again, for example on a reinstalled node.
+	Epoch   string         `json:"epoch,omitempty"`
+	Batches []TrafficBatch `json:"batches,omitempty"`
+	// LimitsVersion is the version of the limits the node now enforces;
+	// 0 means it has none.
+	LimitsVersion uint64 `json:"limitsVersion,omitempty"`
+	// Guard counts what the node refused since the last report.
+	Guard *GuardReport `json:"guard,omitempty"`
+}
+
+// UserLimit is what the node enforces for one user, on top of the users
+// list. Zero values mean no limit.
+type UserLimit struct {
+	// SpeedUp and SpeedDown are bytes per second for all of the user's
+	// connections on this node together.
+	SpeedUp   int64 `json:"su,omitempty"`
+	SpeedDown int64 `json:"sd,omitempty"`
+	// IPs is how many addresses may connect at once, across all nodes.
+	IPs int `json:"ips,omitempty"`
+	// RemoteIPs are addresses the user is connected from on other nodes.
+	RemoteIPs []string `json:"rips,omitempty"`
+	// Quota is how many more bytes the user may move through this node,
+	// counted from the traffic after the acknowledged batch. Nil means no
+	// limit.
+	Quota *int64 `json:"q,omitempty"`
+	// Expire is when the user's time ends, in Unix seconds; 0 means never.
+	Expire int64 `json:"e,omitempty"`
+}
+
+// LimitsUpdate changes the node's limits. Full replaces them all; otherwise
+// it applies to version Base and is ignored by a node holding another one,
+// which then reports its version so the panel sends everything.
+type LimitsUpdate struct {
+	Version uint64 `json:"v"`
+	Base    uint64 `json:"base,omitempty"`
+	Full    bool   `json:"full,omitempty"`
+	// Exact stops splice for users with a traffic limit, so their traffic
+	// is counted as it moves; spliced traffic is counted only when the
+	// connection closes.
+	Exact  bool                `json:"exact,omitempty"`
+	Users  map[int64]UserLimit `json:"users,omitempty"`
+	Remove []int64             `json:"remove,omitempty"`
+}
+
+// GuardReport counts the connections a node refused per user.
+type GuardReport struct {
+	// IPRejected counts connections refused for coming from one address
+	// too many.
+	IPRejected map[int64]int `json:"ipRejected,omitempty"`
+	// Cut lists users the node cut off on its own: out of traffic or time.
+	Cut []int64 `json:"cut,omitempty"`
 }
 
 // Error is the body of an error answer.

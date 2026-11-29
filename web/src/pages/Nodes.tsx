@@ -219,6 +219,25 @@ export default function Nodes() {
                   </Alert>
                 )}
 
+                {(n.psiphon ?? []).length > 0 && (
+                  <Group gap={6} mt="md">
+                    <Text size="xs" c="dimmed" fw={700}>
+                      Psiphon
+                    </Text>
+                    {(n.psiphon ?? []).map((p) => (
+                      <Tooltip key={p.country || 'any'} label={p.error || p.state} withArrow>
+                        <Badge
+                          size="sm"
+                          variant="light"
+                          color={p.state === 'connected' ? 'teal' : p.state === 'failed' || p.state === 'unsupported' ? 'red' : 'yellow'}
+                        >
+                          {p.country ? flag(p.country) + ' ' + p.country : '🌐'}
+                        </Badge>
+                      </Tooltip>
+                    ))}
+                  </Group>
+                )}
+
                 <Group justify="space-between" mt="md" pt="sm" style={{ borderTop: '1px solid var(--asp-border)' }}>
                   <Text size="xs" c="dimmed">
                     {n.xrayVersion ? `Xray ${n.xrayVersion}` : '—'}

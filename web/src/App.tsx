@@ -17,6 +17,8 @@ const Roles = lazy(() => import('./pages/Roles'));
 const Audit = lazy(() => import('./pages/Audit'));
 const Account = lazy(() => import('./pages/Account'));
 const Outbounds = lazy(() => import('./pages/Outbounds'));
+const Routing = lazy(() => import('./pages/Routing'));
+const Certificates = lazy(() => import('./pages/Certificates'));
 const SubSettings = lazy(() => import('./pages/SubSettings'));
 
 function Spinner() {
@@ -47,6 +49,8 @@ export function App() {
           <Route path="/audit" element={<Audit />} />
           <Route path="/account" element={<Account />} />
           <Route path="/outbounds" element={<Outbounds />} />
+          <Route path="/routing" element={<Routing />} />
+          <Route path="/certificates" element={<Certificates />} />
           <Route path="/settings/subscription" element={<SubSettings />} />
           <Route path="*" element={<Navigate to="/" replace />} />
         </Routes>

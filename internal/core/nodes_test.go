@@ -10,6 +10,7 @@ import (
 
 	"github.com/behzadtaghdisi/asanspart/internal/node/agent"
 	"github.com/behzadtaghdisi/asanspart/internal/node/engine"
+	"github.com/behzadtaghdisi/asanspart/internal/node/nodeapi"
 	"github.com/behzadtaghdisi/asanspart/internal/outbound"
 	"github.com/behzadtaghdisi/asanspart/internal/policy"
 	"github.com/behzadtaghdisi/asanspart/internal/xrayconf"
@@ -332,3 +333,71 @@ func TestSubscriptionLinks(t *testing.T) {
 
 // HasErrors is re-exported for the test above.
 var HasErrors = outbound.HasErrors
+
+// TestTrafficBatchesCountOnce covers the node's traffic log: every batch is
+// charged once however often it comes, a later batch alone is charged when
+// an earlier one was already saved (two syncs overlapping), a reinstalled
+// node's new log is counted from its start, and the limits a node enforces
+// show what is left in the node's real bytes.
+func TestTrafficBatchesCountOnce(t *testing.T) {
+	e := setup(t)
+	p, err := e.s.CreateProfile(e.ctx, e.owner, ProfileInput{Name: "p", Config: json.RawMessage(profileConfig(`[]`))})
+	if err != nil {
+		t.Fatal(err)
+	}
+	n, err := e.s.CreateNode(e.ctx, e.owner, NodeInput{Name: "n", Address: "203.0.113.11", Key: e.nodeKey(), ProfileID: &p.ID, TrafficMultiplier: ptr(2.0)})
+	if err != nil {
+		t.Fatal(err)
+	}
+	u, err := e.s.CreateUser(e.ctx, e.owner, UserInput{Username: "batches", TrafficLimitBytes: 100 << 20, Days: 10, IPLimit: 2, SpeedDownMbps: 8})
+	if err != nil {
+		t.Fatal(err)
+	}
+	used := func() int64 {
+		got, _ := e.s.GetUser(e.ctx, e.owner, u.ID)
+		return got.TrafficUsedBytes
+	}
+	b := func(n uint64, bytes int64) nodeapi.TrafficBatch {
+		return nodeapi.TrafficBatch{N: n, Users: map[int64]engine.Traffic{u.ID: {Down: bytes}}}
+	}
+	apply := func(r TrafficReport) {
+		t.Helper()
+		if err := e.s.ApplyTraffic(e.ctx, n.ID, r); err != nil {
+			t.Fatal(err)
+		}
+	}
+	apply(TrafficReport{Epoch: "a", Batches: []nodeapi.TrafficBatch{b(10, 1000)}})
+	apply(TrafficReport{Epoch: "a", Batches: []nodeapi.TrafficBatch{b(10, 1000), b(11, 500)}}) // 10 again with 11
+	apply(TrafficReport{Epoch: "a", Batches: []nodeapi.TrafficBatch{b(10, 1000), b(11, 500)}}) // the whole report again
+	if got := used(); got != 2*1500 {
+		t.Fatalf("used %d, want each batch once with the 2x multiplier (3000)", got)
+	}
+	apply(TrafficReport{Epoch: "b", Batches: []nodeapi.TrafficBatch{b(3, 100)}}) // a new log starts low
+	if got := used(); got != 3000+200 {
+		t.Fatalf("a reinstalled node's traffic: used %d", got)
+	}
+	var batch int64
+	var epoch string
+	e.s.DB.QueryRow(e.ctx, "SELECT traffic_batch, traffic_epoch FROM nodes WHERE id = $1", n.ID).Scan(&batch, &epoch) //nolint:errcheck
+	if batch != 3 || epoch != "b" {
+		t.Fatalf("stored batch %d epoch %q", batch, epoch)
+	}
+	// A node before batches: the sum since its last saved report.
+	apply(TrafficReport{Batch: 7, Users: map[int64]engine.Traffic{u.ID: {Up: 50}}})
+	apply(TrafficReport{Batch: 7, Users: map[int64]engine.Traffic{u.ID: {Up: 50}}})
+	if got := used(); got != 3200+100 {
+		t.Fatalf("legacy report: used %d", got)
+	}
+
+	limits, err := e.s.NodeLimits(e.ctx, n.ID)
+	if err != nil {
+		t.Fatal(err)
+	}
+	l, ok := limits[u.ID]
+	if !ok || l.Quota == nil || l.IPs != 2 || l.SpeedDown != 1_000_000 || l.Expire == 0 {
+		t.Fatalf("limits %+v", l)
+	}
+	if want := int64((100<<20)-3300) / 2; *l.Quota != want {
+		t.Fatalf("quota %d, want what is left halved by the 2x multiplier: %d", *l.Quota, want)
+	}
+}

@@ -54,9 +54,13 @@ type User struct {
 	NextResetAt       *time.Time        `json:"nextResetAt,omitempty"`
 	SubRevokedAt      *time.Time        `json:"subRevokedAt,omitempty"`
 	LastOnlineAt      *time.Time        `json:"lastOnlineAt,omitempty"`
-	CreatedAt         time.Time         `json:"createdAt"`
-	UpdatedAt         time.Time         `json:"updatedAt"`
-	GroupIDs          []int64           `json:"groupIds"`
+	// IPLimitHits counts connections nodes refused because the user was
+	// already connected from as many addresses as allowed.
+	IPLimitHits  int64      `json:"ipLimitHits"`
+	IPLimitHitAt *time.Time `json:"ipLimitHitAt,omitempty"`
+	CreatedAt    time.Time  `json:"createdAt"`
+	UpdatedAt    time.Time  `json:"updatedAt"`
+	GroupIDs     []int64    `json:"groupIds"`
 
 	ownerPath string
 }
@@ -66,7 +70,7 @@ const userSelect = `SELECT u.id, u.username, u.owner_id, o.username, o.path, u.e
 	u.lifetime_used_bytes, u.reset_strategy, u.reset_interval_days, u.last_reset_at, u.expire_at, u.hold_days,
 	u.first_used_at, u.device_limit, u.ip_limit, u.speed_down_mbps, u.speed_up_mbps, u.plan_id, u.next_plan_id,
 	u.allocated_bytes, u.reset_count, u.note, u.tags, u.telegram_id, u.email, u.sub_revoked_at, u.last_online_at,
-	u.created_at, u.updated_at,
+	u.ip_limit_hits, u.ip_limit_hit_at, u.created_at, u.updated_at,
 	array(SELECT ug.group_id FROM user_groups ug WHERE ug.user_id = u.id ORDER BY ug.group_id)
 	FROM users u JOIN admins o ON o.id = u.owner_id`
 
@@ -77,7 +81,7 @@ func scanUser(row pgx.Row) (*User, error) {
 		&u.LifetimeUsedBytes, &u.ResetStrategy, &u.ResetIntervalDays, &u.LastResetAt, &u.ExpireAt, &u.HoldDays,
 		&u.FirstUsedAt, &u.DeviceLimit, &u.IPLimit, &u.SpeedDownMbps, &u.SpeedUpMbps, &u.PlanID, &u.NextPlanID,
 		&u.AllocatedBytes, &u.ResetCount, &u.Note, &u.Tags, &u.TelegramID, &u.Email, &u.SubRevokedAt, &u.LastOnlineAt,
-		&u.CreatedAt, &u.UpdatedAt, &u.GroupIDs)
+		&u.IPLimitHits, &u.IPLimitHitAt, &u.CreatedAt, &u.UpdatedAt, &u.GroupIDs)
 	if u.Tags == nil {
 		u.Tags = []string{}
 	}

@@ -1,23 +1,65 @@
 import {
-  ActionIcon, AppShell, Avatar, Badge, Box, Burger, Group, Kbd, Menu, ScrollArea, Stack, Text, Tooltip, UnstyledButton,
-  useComputedColorScheme, useMantineColorScheme,
-} from '@mantine/core';
-import { useDisclosure, useMediaQuery } from '@mantine/hooks';
-import { Spotlight, spotlight, type SpotlightActionData } from '@mantine/spotlight';
-import '@mantine/spotlight/styles.css';
+  ActionIcon,
+  AppShell,
+  Avatar,
+  Badge,
+  Box,
+  Burger,
+  Group,
+  Kbd,
+  Menu,
+  ScrollArea,
+  Stack,
+  Text,
+  Tooltip,
+  UnstyledButton,
+  useComputedColorScheme,
+  useMantineColorScheme,
+} from "@mantine/core";
+import { useDisclosure, useMediaQuery } from "@mantine/hooks";
 import {
-  IconAffiliate, IconBolt, IconCategory, IconChevronDown, IconDots, IconHistory, IconLanguage, IconLayoutDashboard, IconLink, IconLogout,
-  IconMoon, IconPackage, IconRoute, IconSearch, IconServer2, IconSettings, IconShieldLock, IconSun, IconUser, IconUserShield, IconUsers,
+  Spotlight,
+  spotlight,
+  type SpotlightActionData,
+} from "@mantine/spotlight";
+import "@mantine/spotlight/styles.css";
+import {
+  IconAffiliate,
+  IconBolt,
+  IconCategory,
+  IconChevronDown,
+  IconDots,
+  IconHistory,
+  IconLanguage,
+  IconLayoutDashboard,
+  IconLink,
+  IconLogout,
+  IconMoon,
+  IconPackage,
+  IconRoute,
+  IconCertificate,
+  IconCheck,
+  IconPalette,
+  IconSearch,
+  IconServer2,
+  IconSettings,
+  IconShieldLock,
+  IconSun,
+  IconUser,
+  IconUserShield,
+  IconUsers,
   IconWorldWww,
-} from '@tabler/icons-react';
-import { useQuery, useQueryClient } from '@tanstack/react-query';
-import { useEffect, useState, type ReactNode } from 'react';
-import { NavLink, useLocation, useNavigate } from 'react-router';
-import { get, post, qs } from '../lib/api';
-import { useCan, useMe } from '../lib/auth';
-import { useI18n } from '../lib/i18n';
-import { useRoleName } from '../lib/queries';
-import type { List, User } from '../lib/types';
+} from "@tabler/icons-react";
+import { useQuery, useQueryClient } from "@tanstack/react-query";
+import { useEffect, useState, type ReactNode } from "react";
+import { NavLink, useLocation, useNavigate } from "react-router";
+import { get, post, qs } from "../lib/api";
+import { useCan, useMe } from "../lib/auth";
+import { useI18n } from "../lib/i18n";
+import { useAccent } from "../lib/accent";
+import type { Accent } from "../theme";
+import { useRoleName } from "../lib/queries";
+import type { List, User } from "../lib/types";
 
 interface Item {
   to: string;
@@ -34,10 +76,16 @@ export function Brand() {
         <IconBolt size={20} stroke={2.4} />
       </div>
       <div>
-        <Text fw={800} fz={17} lh={1} style={{ letterSpacing: '-0.01em' }}>
+        <Text fw={800} fz={17} lh={1} style={{ letterSpacing: "-0.01em" }}>
           Asanspart
         </Text>
-        <Text fz={10.5} c="dimmed" lh={1.4} fw={600} style={{ letterSpacing: '.08em' }}>
+        <Text
+          fz={10.5}
+          c="dimmed"
+          lh={1.4}
+          fw={600}
+          style={{ letterSpacing: ".08em" }}
+        >
           CONTROL PANEL
         </Text>
       </div>
@@ -48,20 +96,74 @@ export function Brand() {
 export function ThemeLangSwitch() {
   const i = useI18n();
   const { setColorScheme } = useMantineColorScheme();
-  const scheme = useComputedColorScheme('dark');
+  const scheme = useComputedColorScheme("dark");
   return (
     <Group gap={4}>
-      <Tooltip label={i.t('English', 'فارسی')}>
-        <ActionIcon size="lg" onClick={() => i.setLang(i.lang === 'fa' ? 'en' : 'fa')} aria-label="language">
+      <Tooltip label={i.t("English", "فارسی")}>
+        <ActionIcon
+          size="lg"
+          onClick={() => i.setLang(i.lang === "fa" ? "en" : "fa")}
+          aria-label="language"
+        >
           <IconLanguage size={19} />
         </ActionIcon>
       </Tooltip>
-      <Tooltip label={scheme === 'dark' ? i.t('حالت روشن', 'Light mode') : i.t('حالت تیره', 'Dark mode')}>
-        <ActionIcon size="lg" onClick={() => setColorScheme(scheme === 'dark' ? 'light' : 'dark')} aria-label="color scheme">
-          {scheme === 'dark' ? <IconSun size={19} /> : <IconMoon size={19} />}
+      <AccentMenu />
+      <Tooltip
+        label={
+          scheme === "dark"
+            ? i.t("حالت روشن", "Light mode")
+            : i.t("حالت تیره", "Dark mode")
+        }
+      >
+        <ActionIcon
+          size="lg"
+          onClick={() => setColorScheme(scheme === "dark" ? "light" : "dark")}
+          aria-label="color scheme"
+        >
+          {scheme === "dark" ? <IconSun size={19} /> : <IconMoon size={19} />}
         </ActionIcon>
       </Tooltip>
     </Group>
+  );
+}
+
+const SWATCHES: { key: Accent; fa: string; en: string; color: string }[] = [
+  { key: "lime", fa: "لیمویی", en: "Lime", color: "#c1ef33" },
+  { key: "sand", fa: "شنی", en: "Sand", color: "#fcc02a" },
+  { key: "ocean", fa: "اقیانوسی", en: "Ocean", color: "#3bc9db" },
+  { key: "violet", fa: "بنفش", en: "Violet", color: "#9775fa" },
+];
+
+/** Picks the accent color of the whole panel. */
+export function AccentMenu() {
+  const i = useI18n();
+  const { accent, setAccent } = useAccent();
+  return (
+    <Menu position="bottom-end" width={190}>
+      <Menu.Target>
+        <Tooltip label={i.t("رنگ تم", "Theme color")}>
+          <ActionIcon size="lg" aria-label="theme color">
+            <IconPalette size={19} />
+          </ActionIcon>
+        </Tooltip>
+      </Menu.Target>
+      <Menu.Dropdown>
+        <Menu.Label>{i.t("رنگ تم", "Theme color")}</Menu.Label>
+        {SWATCHES.map((s) => (
+          <Menu.Item
+            key={s.key}
+            onClick={() => setAccent(s.key)}
+            leftSection={
+              <span className="swatch" style={{ background: s.color }} />
+            }
+            rightSection={accent === s.key ? <IconCheck size={15} /> : null}
+          >
+            {i.lang === "fa" ? s.fa : s.en}
+          </Menu.Item>
+        ))}
+      </Menu.Dropdown>
+    </Menu>
   );
 }
 
@@ -70,37 +172,120 @@ export function useNavItems() {
   const can = useCan();
   const sections: { title: string; items: Item[] }[] = [
     {
-      title: t('نمای کلی', 'Overview'),
-      items: [{ to: '/', icon: (s) => <IconLayoutDashboard size={s} />, label: t('داشبورد', 'Dashboard'), show: can('users.view'), tint: 'brand' }],
-    },
-    {
-      title: t('کاربرها', 'Users'),
+      title: t("نمای کلی", "Overview"),
       items: [
-        { to: '/users', icon: (s) => <IconUsers size={s} />, label: t('کاربرها', 'Users'), show: can('users.view'), tint: 'teal' },
-        { to: '/groups', icon: (s) => <IconCategory size={s} />, label: t('گروه‌ها', 'Groups'), show: can('groups.view'), tint: 'cyan' },
-        { to: '/plans', icon: (s) => <IconPackage size={s} />, label: t('پلن‌ها', 'Plans'), show: can('plans.view'), tint: 'grape' },
+        {
+          to: "/",
+          icon: (s) => <IconLayoutDashboard size={s} />,
+          label: t("داشبورد", "Dashboard"),
+          show: can("users.view"),
+          tint: "brand",
+        },
       ],
     },
     {
-      title: t('زیرساخت', 'Infrastructure'),
+      title: t("کاربرها", "Users"),
       items: [
-        { to: '/nodes', icon: (s) => <IconServer2 size={s} />, label: t('نودها', 'Nodes'), show: can('nodes.view'), tint: 'blue' },
-        { to: '/profiles', icon: (s) => <IconAffiliate size={s} />, label: t('پروفایل و اینباند', 'Profiles'), show: can('inbounds.view'), tint: 'violet' },
-        { to: '/hosts', icon: (s) => <IconWorldWww size={s} />, label: t('هاست‌ها', 'Hosts'), show: can('inbounds.view'), tint: 'indigo' },
-        { to: '/outbounds', icon: (s) => <IconRoute size={s} />, label: t('تشخیص لینک', 'Link checker'), show: can('outbounds.manage'), tint: 'orange' },
+        {
+          to: "/users",
+          icon: (s) => <IconUsers size={s} />,
+          label: t("کاربرها", "Users"),
+          show: can("users.view"),
+          tint: "teal",
+        },
+        {
+          to: "/groups",
+          icon: (s) => <IconCategory size={s} />,
+          label: t("گروه‌ها", "Groups"),
+          show: can("groups.view"),
+          tint: "cyan",
+        },
+        {
+          to: "/plans",
+          icon: (s) => <IconPackage size={s} />,
+          label: t("پلن‌ها", "Plans"),
+          show: can("plans.view"),
+          tint: "grape",
+        },
       ],
     },
     {
-      title: t('مدیریت', 'Management'),
+      title: t("زیرساخت", "Infrastructure"),
       items: [
-        { to: '/admins', icon: (s) => <IconUserShield size={s} />, label: t('ادمین و نماینده', 'Admins & resellers'), show: can('admins.view'), tint: 'pink' },
-        { to: '/roles', icon: (s) => <IconShieldLock size={s} />, label: t('نقش‌ها', 'Roles'), show: can('admins.manage'), tint: 'red' },
-        { to: '/settings/subscription', icon: (s) => <IconLink size={s} />, label: t('تنظیمات اشتراک', 'Subscription settings'), show: can('inbounds.manage', 'all'), tint: 'lime' },
-        { to: '/audit', icon: (s) => <IconHistory size={s} />, label: t('لاگ فعالیت', 'Activity log'), show: can('audit.view'), tint: 'gray' },
+        {
+          to: "/nodes",
+          icon: (s) => <IconServer2 size={s} />,
+          label: t("نودها", "Nodes"),
+          show: can("nodes.view"),
+          tint: "blue",
+        },
+        {
+          to: "/profiles",
+          icon: (s) => <IconAffiliate size={s} />,
+          label: t("پروفایل و اینباند", "Profiles"),
+          show: can("inbounds.view"),
+          tint: "violet",
+        },
+        {
+          to: "/hosts",
+          icon: (s) => <IconWorldWww size={s} />,
+          label: t("هاست‌ها", "Hosts"),
+          show: can("inbounds.view"),
+          tint: "indigo",
+        },
+        {
+          to: "/routing",
+          icon: (s) => <IconRoute size={s} />,
+          label: t("اوت‌باند و مسیریابی", "Outbounds & routing"),
+          show: can("inbounds.manage", "all"),
+          tint: "orange",
+        },
+        {
+          to: "/certificates",
+          icon: (s) => <IconCertificate size={s} />,
+          label: t("گواهی‌ها", "Certificates"),
+          show: can("inbounds.manage", "all"),
+          tint: "green",
+        },
+      ],
+    },
+    {
+      title: t("مدیریت", "Management"),
+      items: [
+        {
+          to: "/admins",
+          icon: (s) => <IconUserShield size={s} />,
+          label: t("ادمین و نماینده", "Admins & resellers"),
+          show: can("admins.view"),
+          tint: "pink",
+        },
+        {
+          to: "/roles",
+          icon: (s) => <IconShieldLock size={s} />,
+          label: t("نقش‌ها", "Roles"),
+          show: can("admins.manage"),
+          tint: "red",
+        },
+        {
+          to: "/settings/subscription",
+          icon: (s) => <IconLink size={s} />,
+          label: t("تنظیمات اشتراک", "Subscription settings"),
+          show: can("inbounds.manage", "all"),
+          tint: "lime",
+        },
+        {
+          to: "/audit",
+          icon: (s) => <IconHistory size={s} />,
+          label: t("لاگ فعالیت", "Activity log"),
+          show: can("audit.view"),
+          tint: "gray",
+        },
       ],
     },
   ];
-  return sections.map((s) => ({ ...s, items: s.items.filter((x) => x.show) })).filter((s) => s.items.length);
+  return sections
+    .map((s) => ({ ...s, items: s.items.filter((x) => x.show) }))
+    .filter((s) => s.items.length);
 }
 
 function CommandPalette() {
@@ -109,25 +294,61 @@ function CommandPalette() {
   const nav = useNavigate();
   const can = useCan();
   const sections = useNavItems();
-  const [query, setQuery] = useState('');
+  const [query, setQuery] = useState("");
   const users = useQuery({
-    queryKey: ['spotlight-users', query],
+    queryKey: ["spotlight-users", query],
     queryFn: () => get<List<User>>(`/users${qs({ search: query, limit: 6 })}`),
-    enabled: query.trim().length >= 2 && can('users.view'),
+    enabled: query.trim().length >= 2 && can("users.view"),
     staleTime: 10_000,
   });
   const actions: SpotlightActionData[] = [
     ...sections.flatMap((s) =>
-      s.items.map((it) => ({ id: it.to, label: it.label, description: s.title, onClick: () => nav(it.to), leftSection: <span className={`tile tile-${it.tint}`}>{it.icon(16)}</span> })),
+      s.items.map((it) => ({
+        id: it.to,
+        label: it.label,
+        description: s.title,
+        onClick: () => nav(it.to),
+        leftSection: (
+          <span className={`tile tile-${it.tint}`}>{it.icon(16)}</span>
+        ),
+      })),
     ),
-    ...(can('users.create') ? [{ id: 'new-user', label: t('کاربر جدید', 'New user'), description: t('کار سریع', 'Quick action'), onClick: () => nav('/users?new=1'), leftSection: <span className="tile tile-teal"><IconUser size={16} /></span> }] : []),
-    { id: 'account', label: t('حساب و امنیت', 'Account & security'), description: t('حساب', 'Account'), onClick: () => nav('/account'), leftSection: <span className="tile tile-gray"><IconSettings size={16} /></span> },
+    ...(can("users.create")
+      ? [
+          {
+            id: "new-user",
+            label: t("کاربر جدید", "New user"),
+            description: t("کار سریع", "Quick action"),
+            onClick: () => nav("/users?new=1"),
+            leftSection: (
+              <span className="tile tile-teal">
+                <IconUser size={16} />
+              </span>
+            ),
+          },
+        ]
+      : []),
+    {
+      id: "account",
+      label: t("حساب و امنیت", "Account & security"),
+      description: t("حساب", "Account"),
+      onClick: () => nav("/account"),
+      leftSection: (
+        <span className="tile tile-gray">
+          <IconSettings size={16} />
+        </span>
+      ),
+    },
     ...(users.data?.items ?? []).map((u) => ({
       id: `user-${u.id}`,
       label: u.username,
-      description: `${t('کاربر', 'User')} · ${i.bytes(u.trafficUsedBytes)}${u.trafficLimitBytes ? ' / ' + i.bytes(u.trafficLimitBytes) : ''}`,
+      description: `${t("کاربر", "User")} · ${i.bytes(u.trafficUsedBytes)}${u.trafficLimitBytes ? " / " + i.bytes(u.trafficLimitBytes) : ""}`,
       onClick: () => nav(`/users?user=${u.id}`),
-      leftSection: <span className="tile tile-brand"><IconUser size={16} /></span>,
+      leftSection: (
+        <span className="tile tile-brand">
+          <IconUser size={16} />
+        </span>
+      ),
     })),
   ];
   return (
@@ -135,16 +356,24 @@ function CommandPalette() {
       actions={actions}
       query={query}
       onQueryChange={setQuery}
-      shortcut={['mod + K', '/']}
-      nothingFound={t('چیزی پیدا نشد', 'Nothing found')}
+      shortcut={["mod + K", "/"]}
+      nothingFound={t("چیزی پیدا نشد", "Nothing found")}
       highlightQuery
       scrollable
       maxHeight={420}
-      searchProps={{ leftSection: <IconSearch size={18} />, placeholder: t('جست‌وجوی صفحه یا کاربر…', 'Search a page or a user…') }}
+      searchProps={{
+        leftSection: <IconSearch size={18} />,
+        placeholder: t("جست‌وجوی صفحه یا کاربر…", "Search a page or a user…"),
+      }}
       filter={(q, list) => {
         const s = q.trim().toLowerCase();
         if (!s) return list;
-        return list.filter((a) => 'id' in a && (String(a.id).startsWith('user-') || `${a.label} ${a.description}`.toLowerCase().includes(s)));
+        return list.filter(
+          (a) =>
+            "id" in a &&
+            (String(a.id).startsWith("user-") ||
+              `${a.label} ${a.description}`.toLowerCase().includes(s)),
+        );
       }}
     />
   );
@@ -159,46 +388,71 @@ export function Layout({ children }: { children: ReactNode }) {
   const nav = useNavigate();
   const qc = useQueryClient();
   const roleName = useRoleName();
-  const mobile = useMediaQuery('(max-width: 62em)');
+  const mobile = useMediaQuery("(max-width: 62em)");
   const sections = useNavItems();
   const { setColorScheme } = useMantineColorScheme();
-  const scheme = useComputedColorScheme('dark');
+  const scheme = useComputedColorScheme("dark");
   useEffect(close, [loc.pathname, close]);
 
   const pool = me.account.pool;
   const logout = async () => {
     try {
-      await post('/auth/logout');
+      await post("/auth/logout");
     } finally {
       qc.clear();
-      qc.setQueryData(['me'], null);
+      qc.setQueryData(["me"], null);
     }
   };
   const all = sections.flatMap((s) => s.items);
-  const bottom = ['/', '/users', '/nodes', '/profiles'].map((to) => all.find((x) => x.to === to)).filter(Boolean) as Item[];
+  const bottom = ["/", "/users", "/nodes", "/profiles"]
+    .map((to) => all.find((x) => x.to === to))
+    .filter(Boolean) as Item[];
 
   return (
-    <AppShell header={{ height: 64 }} navbar={{ width: 272, breakpoint: 'md', collapsed: { mobile: !opened } }} padding={{ base: 'md', sm: 'xl' }}>
+    <AppShell
+      header={{ height: 64 }}
+      navbar={{ width: 272, breakpoint: "md", collapsed: { mobile: !opened } }}
+      padding={{ base: "md", sm: "xl" }}
+    >
       <CommandPalette />
       <AppShell.Header>
-        <Group h="100%" px={{ base: 'md', sm: 'lg' }} justify="space-between" wrap="nowrap">
+        <Group
+          h="100%"
+          px={{ base: "md", sm: "lg" }}
+          justify="space-between"
+          wrap="nowrap"
+        >
           <Group gap="sm" wrap="nowrap">
-            <Burger opened={opened} onClick={toggle} hiddenFrom="md" size="sm" />
+            <Burger
+              opened={opened}
+              onClick={toggle}
+              hiddenFrom="md"
+              size="sm"
+            />
             <Box hiddenFrom="md">
               <Brand />
             </Box>
-            <UnstyledButton visibleFrom="md" className="search-pill" onClick={() => spotlight.open()}>
+            <UnstyledButton
+              visibleFrom="md"
+              className="search-pill"
+              onClick={() => spotlight.open()}
+            >
               <Group gap={8} wrap="nowrap">
                 <IconSearch size={16} />
                 <Text size="sm" c="dimmed">
-                  {t('جست‌وجو…', 'Search…')}
+                  {t("جست‌وجو…", "Search…")}
                 </Text>
                 <Kbd size="xs">Ctrl K</Kbd>
               </Group>
             </UnstyledButton>
           </Group>
           <Group gap="xs" wrap="nowrap">
-            <ActionIcon size="lg" hiddenFrom="md" onClick={() => spotlight.open()} aria-label="search">
+            <ActionIcon
+              size="lg"
+              hiddenFrom="md"
+              onClick={() => spotlight.open()}
+              aria-label="search"
+            >
               <IconSearch size={19} />
             </ActionIcon>
             <Box visibleFrom="sm">
@@ -208,7 +462,12 @@ export function Layout({ children }: { children: ReactNode }) {
               <Menu.Target>
                 <UnstyledButton px={6} py={4} style={{ borderRadius: 12 }}>
                   <Group gap={8} wrap="nowrap">
-                    <Avatar size={34} radius="xl" variant="gradient" gradient={{ from: 'brand.4', to: 'teal.4', deg: 135 }}>
+                    <Avatar
+                      size={34}
+                      radius="xl"
+                      variant="gradient"
+                      gradient={{ from: "brand.4", to: "teal.4", deg: 135 }}
+                    >
                       {me.account.username.slice(0, 2).toUpperCase()}
                     </Avatar>
                     <Box visibleFrom="sm">
@@ -216,7 +475,9 @@ export function Layout({ children }: { children: ReactNode }) {
                         {me.account.username}
                       </Text>
                       <Text size="xs" c="dimmed" lh={1.2}>
-                        {me.account.isOwner ? t('مالک', 'Owner') : roleName(me.account.roleName)}
+                        {me.account.isOwner
+                          ? t("مالک", "Owner")
+                          : roleName(me.account.roleName)}
                       </Text>
                     </Box>
                     <IconChevronDown size={14} />
@@ -224,18 +485,43 @@ export function Layout({ children }: { children: ReactNode }) {
                 </UnstyledButton>
               </Menu.Target>
               <Menu.Dropdown>
-                <Menu.Item leftSection={<IconSettings size={16} />} onClick={() => nav('/account')}>
-                  {t('حساب و امنیت', 'Account & security')}
+                <Menu.Item
+                  leftSection={<IconSettings size={16} />}
+                  onClick={() => nav("/account")}
+                >
+                  {t("حساب و امنیت", "Account & security")}
                 </Menu.Item>
-                <Menu.Item hiddenFrom="sm" leftSection={<IconLanguage size={16} />} onClick={() => i.setLang(i.lang === 'fa' ? 'en' : 'fa')}>
-                  {t('English', 'فارسی')}
+                <Menu.Item
+                  hiddenFrom="sm"
+                  leftSection={<IconLanguage size={16} />}
+                  onClick={() => i.setLang(i.lang === "fa" ? "en" : "fa")}
+                >
+                  {t("English", "فارسی")}
                 </Menu.Item>
-                <Menu.Item hiddenFrom="sm" leftSection={scheme === 'dark' ? <IconSun size={16} /> : <IconMoon size={16} />} onClick={() => setColorScheme(scheme === 'dark' ? 'light' : 'dark')}>
-                  {scheme === 'dark' ? t('حالت روشن', 'Light mode') : t('حالت تیره', 'Dark mode')}
+                <Menu.Item
+                  hiddenFrom="sm"
+                  leftSection={
+                    scheme === "dark" ? (
+                      <IconSun size={16} />
+                    ) : (
+                      <IconMoon size={16} />
+                    )
+                  }
+                  onClick={() =>
+                    setColorScheme(scheme === "dark" ? "light" : "dark")
+                  }
+                >
+                  {scheme === "dark"
+                    ? t("حالت روشن", "Light mode")
+                    : t("حالت تیره", "Dark mode")}
                 </Menu.Item>
                 <Menu.Divider />
-                <Menu.Item color="red" leftSection={<IconLogout size={16} />} onClick={logout}>
-                  {t('خروج', 'Sign out')}
+                <Menu.Item
+                  color="red"
+                  leftSection={<IconLogout size={16} />}
+                  onClick={logout}
+                >
+                  {t("خروج", "Sign out")}
                 </Menu.Item>
               </Menu.Dropdown>
             </Menu>
@@ -253,8 +539,15 @@ export function Layout({ children }: { children: ReactNode }) {
               <div className="nav-section">{s.title}</div>
               <Stack gap={2}>
                 {s.items.map((it) => (
-                  <NavLink key={it.to} to={it.to} end={it.to === '/'} className="nav-link">
-                    <span className={`tile tile-${it.tint}`}>{it.icon(17)}</span>
+                  <NavLink
+                    key={it.to}
+                    to={it.to}
+                    end={it.to === "/"}
+                    className="nav-link"
+                  >
+                    <span className={`tile tile-${it.tint}`}>
+                      {it.icon(17)}
+                    </span>
                     <span>{it.label}</span>
                   </NavLink>
                 ))}
@@ -263,17 +556,35 @@ export function Layout({ children }: { children: ReactNode }) {
           ))}
         </ScrollArea>
         {pool && pool.totalBytes > 0 && (
-          <Box mt="md" p="sm" style={{ border: '1px solid var(--asp-border)', borderRadius: 14, background: 'var(--asp-muted-bg)' }}>
+          <Box
+            mt="md"
+            p="sm"
+            style={{
+              border: "1px solid var(--asp-border)",
+              borderRadius: 14,
+              background: "var(--asp-muted-bg)",
+            }}
+          >
             <Group justify="space-between" mb={6}>
               <Text size="xs" fw={700}>
-                {t('سهمیه‌ی حجم', 'Traffic pool')}
+                {t("سهمیه‌ی حجم", "Traffic pool")}
               </Text>
-              <Badge size="xs" color={me.account.state === 'active' ? 'teal' : 'red'}>
-                {i.bytes(pool.totalBytes - pool.usedBytes)} {t('مانده', 'left')}
+              <Badge
+                size="xs"
+                color={me.account.state === "active" ? "teal" : "red"}
+              >
+                {i.bytes(pool.totalBytes - pool.usedBytes)} {t("مانده", "left")}
               </Badge>
             </Group>
             <div className="usage-track">
-              <div className="usage-fill" style={{ width: `${Math.min(100, (pool.usedBytes / pool.totalBytes) * 100)}%`, background: 'linear-gradient(90deg, var(--mantine-color-brand-4), var(--mantine-color-teal-4))' }} />
+              <div
+                className="usage-fill"
+                style={{
+                  width: `${Math.min(100, (pool.usedBytes / pool.totalBytes) * 100)}%`,
+                  background:
+                    "linear-gradient(90deg, var(--mantine-color-brand-4), var(--mantine-color-teal-4))",
+                }}
+              />
             </div>
           </Box>
         )}
@@ -285,9 +596,17 @@ export function Layout({ children }: { children: ReactNode }) {
       <AppShell.Main pb={mobile ? 96 : undefined}>
         <Box maw={1440} mx="auto" key={loc.pathname} className="page-enter">
           {me.blockedBy && (
-            <Box mb="md" p="sm" style={{ borderRadius: 12, background: 'var(--mantine-color-red-light)', color: 'var(--mantine-color-red-light-color)' }}>
+            <Box
+              mb="md"
+              p="sm"
+              style={{
+                borderRadius: 12,
+                background: "var(--mantine-color-red-light)",
+                color: "var(--mantine-color-red-light-color)",
+              }}
+            >
               <Text size="sm" fw={600}>
-                {t('حساب شما محدود شده است: ', 'Your account is restricted: ')}
+                {t("حساب شما محدود شده است: ", "Your account is restricted: ")}
                 {me.blockedBy}
               </Text>
             </Box>
@@ -299,14 +618,23 @@ export function Layout({ children }: { children: ReactNode }) {
       {mobile && (
         <nav className="bottom-nav">
           {bottom.map((it) => (
-            <NavLink key={it.to} to={it.to} end={it.to === '/'} className="bottom-item">
+            <NavLink
+              key={it.to}
+              to={it.to}
+              end={it.to === "/"}
+              className="bottom-item"
+            >
               {it.icon(22)}
-              <span>{it.label.split(' ')[0]}</span>
+              <span>{it.label.split(" ")[0]}</span>
             </NavLink>
           ))}
-          <button type="button" className={`bottom-item${opened ? ' active' : ''}`} onClick={toggle}>
+          <button
+            type="button"
+            className={`bottom-item${opened ? " active" : ""}`}
+            onClick={toggle}
+          >
             <IconDots size={22} />
-            <span>{t('بیشتر', 'More')}</span>
+            <span>{t("بیشتر", "More")}</span>
           </button>
         </nav>
       )}

@@ -8,12 +8,15 @@ import (
 	"errors"
 	"fmt"
 	"log/slog"
+	"sort"
 	"sync"
 	"time"
 
 	"github.com/behzadtaghdisi/asanspart/internal/core"
 	"github.com/behzadtaghdisi/asanspart/internal/node/client"
 	"github.com/behzadtaghdisi/asanspart/internal/node/nodeapi"
+	"github.com/behzadtaghdisi/asanspart/internal/probe"
+	"github.com/behzadtaghdisi/asanspart/internal/warp"
 )
 
 // Syncer runs the sync loop.
@@ -24,7 +27,28 @@ type Syncer struct {
 
 	mu      sync.Mutex
 	clients map[int64]cached
+	// locks keeps one sync per node at a time: two overlapping traffic
+	// calls to a node would each get batches the other is saving.
+	locks map[int64]*sync.Mutex
+	// limits is what each node was last sent, for sending only changes.
+	limits map[int64]*sentLimits
+	// online is each node's last report of who is connected from where.
+	online map[int64]nodeOnline
 }
+
+type sentLimits struct {
+	version uint64
+	users   map[int64]nodeapi.UserLimit
+}
+
+type nodeOnline struct {
+	at    time.Time
+	users map[int64][]string
+}
+
+// onlineFresh is how long a node's report of connected addresses counts for
+// other nodes' address limits.
+const onlineFresh = 45 * time.Second
 
 type cached struct {
 	address string
@@ -37,7 +61,8 @@ func New(svc *core.Service, log *slog.Logger) *Syncer {
 	if log == nil {
 		log = slog.Default()
 	}
-	return &Syncer{svc: svc, log: log, Interval: 10 * time.Second, clients: map[int64]cached{}}
+	return &Syncer{svc: svc, log: log, Interval: 10 * time.Second, clients: map[int64]cached{}, locks: map[int64]*sync.Mutex{},
+		limits: map[int64]*sentLimits{}, online: map[int64]nodeOnline{}}
 }
 
 // Run syncs until ctx ends.
@@ -92,14 +117,36 @@ func (s *Syncer) client(t core.NodeTarget) *client.Client {
 	return c
 }
 
-// SyncNode syncs one node.
+func (s *Syncer) lock(id int64) func() {
+	s.mu.Lock()
+	l := s.locks[id]
+	if l == nil {
+		l = &sync.Mutex{}
+		s.locks[id] = l
+	}
+	s.mu.Unlock()
+	l.Lock()
+	return l.Unlock
+}
+
+// SyncNode syncs one node: it reads the node's status, saves its traffic
+// (sending the limits it enforces on its own), then pushes the desired
+// state. Traffic goes first so users who just ran out are already left out
+// of that state.
 func (s *Syncer) SyncNode(ctx context.Context, t core.NodeTarget) {
+	defer s.lock(t.ID)()
 	ctx, cancel := context.WithTimeout(ctx, 45*time.Second)
 	defer cancel()
+	// The target was read before the lock; another sync may have saved
+	// traffic meanwhile.
+	if fresh, err := s.target(ctx, t.ID); err == nil {
+		t = fresh
+	}
 	c := s.client(t)
 
 	st, err := c.Status(ctx)
 	if err != nil {
+		s.forgetLimits(t.ID)
 		s.record(ctx, t, nil, err)
 		return
 	}
@@ -114,7 +161,7 @@ func (s *Syncer) SyncNode(ctx context.Context, t core.NodeTarget) {
 				s.log.Info("stopped Xray on a switched-off node", "node", t.Name)
 			}
 		}
-		s.collectTraffic(ctx, c, t)
+		s.collectTraffic(ctx, c, t, false)
 		s.record(ctx, t, st, nil)
 		return
 	}
@@ -140,6 +187,8 @@ func (s *Syncer) SyncNode(ctx context.Context, t core.NodeTarget) {
 		}
 	}
 
+	s.collectTraffic(ctx, c, t, true)
+
 	state, hash, err := s.svc.DesiredState(ctx, t.ID)
 	switch {
 	case errors.Is(err, core.ErrNoProfile):
@@ -157,18 +206,163 @@ func (s *Syncer) SyncNode(ctx context.Context, t core.NodeTarget) {
 			}
 		}
 	}
-
-	s.collectTraffic(ctx, c, t)
 	s.record(ctx, t, st, nil)
 }
 
-func (s *Syncer) collectTraffic(ctx context.Context, c *client.Client, t core.NodeTarget) {
-	tr, err := c.Traffic(ctx, t.Batch)
+func (s *Syncer) target(ctx context.Context, id int64) (core.NodeTarget, error) {
+	targets, err := s.svc.NodeTargets(ctx)
+	if err != nil {
+		return core.NodeTarget{}, err
+	}
+	for _, t := range targets {
+		if t.ID == id {
+			return t, nil
+		}
+	}
+	return core.NodeTarget{}, core.ErrNodeNotFound
+}
+
+// collectTraffic acknowledges what the panel saved, sends limits when
+// withLimits, and saves the traffic that came back.
+func (s *Syncer) collectTraffic(ctx context.Context, c *client.Client, t core.NodeTarget, withLimits bool) {
+	req := nodeapi.TrafficRequest{Ack: t.Batch, AckEpoch: t.Epoch}
+	var sent *nodeapi.LimitsUpdate
+	var want map[int64]nodeapi.UserLimit
+	// A node that never answered with an epoch may be from before limits;
+	// it gets them once it has, so it is not sent everything every round.
+	if withLimits && t.Epoch != "" {
+		var err error
+		if want, err = s.svc.NodeLimits(ctx, t.ID); err != nil {
+			s.log.Error("node limits", "node", t.Name, "error", err)
+		} else {
+			s.addRemoteIPs(t.ID, want)
+			sent = s.limitsUpdate(ctx, t.ID, want)
+			req.Limits = sent
+		}
+	}
+	tr, err := c.Traffic(ctx, req)
 	if err != nil {
 		s.log.Warn("traffic", "node", t.Name, "error", err)
-	} else if err := s.svc.ApplyTraffic(ctx, t.ID, core.TrafficReport{Batch: tr.Batch, Users: tr.Users, Online: tr.Online}); err != nil {
+		s.forgetLimits(t.ID)
+		return
+	}
+	s.mu.Lock()
+	if sent != nil {
+		if tr.LimitsVersion == sent.Version {
+			s.limits[t.ID] = &sentLimits{version: sent.Version, users: want}
+		} else {
+			delete(s.limits, t.ID) // the node holds other limits: send all next time
+		}
+	}
+	s.online[t.ID] = nodeOnline{at: time.Now(), users: tr.Online}
+	s.mu.Unlock()
+	report := core.TrafficReport{Epoch: tr.Epoch, Batches: tr.Batches, Batch: tr.Batch, Users: tr.Users, Online: tr.Online}
+	if tr.Guard != nil {
+		report.IPRejected = tr.Guard.IPRejected
+		if len(tr.Guard.Cut) > 0 {
+			s.log.Info("node cut off users out of traffic or time", "node", t.Name, "users", tr.Guard.Cut)
+		}
+	}
+	if err := s.svc.ApplyTraffic(ctx, t.ID, report); err != nil {
 		s.log.Error("save traffic", "node", t.Name, "error", err)
 	}
+}
+
+func (s *Syncer) forgetLimits(id int64) {
+	s.mu.Lock()
+	delete(s.limits, id)
+	s.mu.Unlock()
+}
+
+// addRemoteIPs adds, for users with an address limit, the addresses they
+// are connected from on other nodes.
+func (s *Syncer) addRemoteIPs(nodeID int64, want map[int64]nodeapi.UserLimit) {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	now := time.Now()
+	for id, l := range want {
+		if l.IPs <= 0 {
+			continue
+		}
+		seen := map[string]bool{}
+		for other, on := range s.online {
+			if other == nodeID || now.Sub(on.at) > onlineFresh {
+				continue
+			}
+			for _, ip := range on.users[id] {
+				seen[ip] = true
+			}
+		}
+		if len(seen) == 0 {
+			continue
+		}
+		l.RemoteIPs = make([]string, 0, len(seen))
+		for ip := range seen {
+			l.RemoteIPs = append(l.RemoteIPs, ip)
+		}
+		sort.Strings(l.RemoteIPs)
+		want[id] = l
+	}
+}
+
+// limitsUpdate returns what to send a node: all limits when the node's are
+// unknown, otherwise only the changes.
+func (s *Syncer) limitsUpdate(ctx context.Context, nodeID int64, want map[int64]nodeapi.UserLimit) *nodeapi.LimitsUpdate {
+	set, err := s.svc.LimitSettings(ctx)
+	if err != nil {
+		set = core.DefaultLimitSettings()
+	}
+	s.mu.Lock()
+	prev := s.limits[nodeID]
+	s.mu.Unlock()
+	version := uint64(time.Now().UnixNano())
+	if prev == nil {
+		return &nodeapi.LimitsUpdate{Version: version, Full: true, Exact: set.Exact, Users: want}
+	}
+	u := &nodeapi.LimitsUpdate{Version: version, Base: prev.version, Exact: set.Exact, Users: map[int64]nodeapi.UserLimit{}}
+	for id, l := range want {
+		if old, ok := prev.users[id]; !ok || !sameLimit(old, l) {
+			u.Users[id] = l
+		}
+	}
+	for id := range prev.users {
+		if _, ok := want[id]; !ok {
+			u.Remove = append(u.Remove, id)
+		}
+	}
+	return u
+}
+
+func sameLimit(a, b nodeapi.UserLimit) bool {
+	if a.SpeedUp != b.SpeedUp || a.SpeedDown != b.SpeedDown || a.IPs != b.IPs || a.Expire != b.Expire ||
+		(a.Quota == nil) != (b.Quota == nil) || (a.Quota != nil && *a.Quota != *b.Quota) || len(a.RemoteIPs) != len(b.RemoteIPs) {
+		return false
+	}
+	for i := range a.RemoteIPs {
+		if a.RemoteIPs[i] != b.RemoteIPs[i] {
+			return false
+		}
+	}
+	return true
+}
+
+// UserConnections returns the addresses a user is connected from, per node,
+// as the nodes last reported.
+func (s *Syncer) UserConnections(userID int64) []core.UserConnection {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	out := []core.UserConnection{}
+	now := time.Now()
+	for id, on := range s.online {
+		if now.Sub(on.at) > onlineFresh {
+			continue
+		}
+		if ips := on.users[userID]; len(ips) > 0 {
+			out = append(out, core.UserConnection{NodeID: id, IPs: ips})
+		}
+	}
+	sort.Slice(out, func(i, j int) bool { return out[i].NodeID < out[j].NodeID })
+	return out
 }
 
 // NodeAction runs an action on one node right away: "sync", "restart-xray",
@@ -205,4 +399,31 @@ func (s *Syncer) record(ctx context.Context, t core.NodeTarget, st *nodeapi.Stat
 	if err := s.svc.RecordNodeStatus(ctx, t.ID, st, callErr); err != nil {
 		s.log.Error("record node status", "node", t.Name, "error", err)
 	}
+}
+
+// Probe tests an outbound or a Psiphon tunnel from a node.
+func (s *Syncer) Probe(ctx context.Context, nodeID int64, req nodeapi.ProbeRequest) (*probe.Result, error) {
+	t, err := s.target(ctx, nodeID)
+	if err != nil {
+		return nil, err
+	}
+	return s.client(t).Probe(ctx, req)
+}
+
+// Warp registers a WARP device from a node's network.
+func (s *Syncer) Warp(ctx context.Context, nodeID int64, license string) (*warp.Account, error) {
+	t, err := s.target(ctx, nodeID)
+	if err != nil {
+		return nil, err
+	}
+	return s.client(t).Warp(ctx, license)
+}
+
+// ACMEChallenge makes a node answer an ACME HTTP-01 challenge.
+func (s *Syncer) ACMEChallenge(ctx context.Context, nodeID int64, token, keyAuth string) error {
+	t, err := s.target(ctx, nodeID)
+	if err != nil {
+		return err
+	}
+	return s.client(t).ACMEChallenge(ctx, token, keyAuth)
 }

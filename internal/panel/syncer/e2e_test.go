@@ -22,7 +22,9 @@ import (
 	"github.com/behzadtaghdisi/asanspart/internal/core"
 	"github.com/behzadtaghdisi/asanspart/internal/db/dbtest"
 	"github.com/behzadtaghdisi/asanspart/internal/node/agent"
+	"github.com/behzadtaghdisi/asanspart/internal/node/nodeapi"
 	"github.com/behzadtaghdisi/asanspart/internal/outbound"
+	"github.com/behzadtaghdisi/asanspart/internal/probe"
 )
 
 func TestMain(m *testing.M) {
@@ -174,6 +176,15 @@ func TestEndToEnd(t *testing.T) {
 	got, _ = svc.GetNode(ctx, owner, n.ID)
 	if got.TrafficDownBytes < int64(len(payload)) {
 		t.Fatalf("node traffic %d", got.TrafficDownBytes)
+	}
+
+	// An outbound tested from the node.
+	trace := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) { w.Write([]byte("ip=192.0.2.44\nloc=NL\n")) }))
+	defer trace.Close()
+	probe.TraceURL = trace.URL
+	pr, err := s.Probe(ctx, n.ID, nodeapi.ProbeRequest{Outbound: json.RawMessage(`{"protocol":"freedom"}`)})
+	if err != nil || !pr.OK || pr.ExitIP != "192.0.2.44" || pr.Country != "NL" {
+		t.Fatalf("probe from the node: %+v %v", pr, err)
 	}
 
 	// Disabling the user takes it off the node at the next sync.

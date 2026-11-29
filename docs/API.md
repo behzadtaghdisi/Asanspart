@@ -105,9 +105,17 @@ curl -s -H "Authorization: Bearer $TOKEN" "$BASE/users?status=active&sort=expire
 | `GET /api/template-variables` | فهرست متغیرهای قالب |
 | `POST /api/tools/reality-keys` | یک جفت کلید جدید REALITY: `{privateKey, publicKey}` |
 | `POST /api/tools/reality-public-key` | `{privateKey}` ← `{publicKey}` |
+| `GET/PUT /api/settings/limits` | `{exact}`: شمارش دقیق ترافیک (خاموش کردن splice برای کاربرانِ دارای حجم) |
+| `POST /api/outbounds/test` | `{outbound}` یا `{psiphon: "DE"}` یا `{psiphonAny: true}`، با `nodeId` یا `fromPanel` اختیاری ← `{result: {ok, pingMs, connectMs, exitIp, country, error}, via}` |
+| `POST /api/outbounds/warp` | `{tag, license, endpoint, nodeId}` ← `{outbound, plus, via}`؛ ثبت دستگاه WARP |
+| `GET /api/outbounds/psiphon` · `POST /api/outbounds/psiphon` | کشورها؛ `{countries: ["US","DE"]}` ← `{outbounds}` |
+| `GET /api/certificates` · `POST /api/certificates` | فهرست؛ `{method: http\|dns-cloudflare\|upload\|self-signed, domains, nodeId, email, token, certPem, keyPem, name}` |
+| `PATCH /api/certificates/{id}` · `POST /api/certificates/{id}/renew` · `DELETE /api/certificates/{id}` | نام و تمدید خودکار؛ صدور دوباره؛ حذف (اگر استفاده نشده) |
+| `GET/PUT /api/settings/tls` | `{panelCertId, subCertId}`؛ پاسخ PUT در `restartNeeded` می‌گوید ری‌استارت لازم است یا نه |
+| `POST /api/system/restart` | فقط مالک: پنل خارج می‌شود و systemd دوباره اجرایش می‌کند |
 | `GET/PUT /api/settings/subscription` | `{title, updateHours, announce, announceAsConfig, supportUrl, webPageUrl, page, pageNote, pageLang, remarkPrefix}` |
 
-پنل هر ۱۰ ثانیه با هر نود همگام می‌شود: کاربرهای مجاز را می‌فرستد، ترافیک را می‌گیرد و حجم، انقضا و ریست‌ها را اعمال می‌کند. کاربری که غیرفعال، منقضی یا تمام‌حجم شود، در همگام‌سازی بعدی از نود حذف می‌شود.
+پنل هر ۱۰ ثانیه با هر نود همگام می‌شود: ترافیک را می‌گیرد، محدودیت‌ها را می‌فرستد و کاربرهای مجاز را اعمال می‌کند. حجم، انقضا، سرعت و IP را خود نود لحظه‌ای اعمال می‌کند.
 
 ### کاربرها
 | درخواست | کار |
@@ -119,6 +127,7 @@ curl -s -H "Authorization: Bearer $TOKEN" "$BASE/users?status=active&sort=expire
 | `POST /api/users/{id}/extend` | `{days, trafficBytes, resetUsed}` |
 | `POST /api/users/{id}/reset` | صفر کردن حجم مصرفی |
 | `POST /api/users/{id}/revoke` | لینک سابسکریپشن و رمزهای جدید |
+| `GET /api/users/{id}/connections` | اتصال‌های الان: `[{nodeId, nodeName, ips}]`. کاربر `ipLimitHits` و `ipLimitHitAt` هم دارد |
 
 **روش‌های ریست** (`resetStrategy`): `never`، `day`، `week`، `month`، `month_rolling`، `year`، `every_n_days` (با `resetIntervalDays`)، `jalali_month` و `jalali_year`. پاسخ کاربر زمان ریست بعدی را در `nextResetAt` دارد.
 

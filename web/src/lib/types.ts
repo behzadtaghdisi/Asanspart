@@ -100,6 +100,8 @@ export interface User {
   nextResetAt?: string;
   subRevokedAt?: string;
   lastOnlineAt?: string;
+  ipLimitHits: number;
+  ipLimitHitAt?: string;
   createdAt: string;
   updatedAt: string;
   groupIds: number[];
@@ -196,6 +198,7 @@ export interface Node {
   system?: SysInfo;
   managed: boolean;
   stopped: boolean;
+  psiphon?: PsiphonStatus[];
 }
 
 export interface Host {
@@ -336,4 +339,48 @@ export interface TemplateVariable {
   en: string;
   example: string;
   perLink?: boolean;
+}
+
+export interface PsiphonStatus {
+  country: string;
+  port: number;
+  state: 'downloading' | 'connecting' | 'connected' | 'failed' | 'unsupported';
+  since: string;
+  error?: string;
+}
+
+export interface Certificate {
+  id: number;
+  name: string;
+  domains: string[];
+  method: 'http' | 'dns-cloudflare' | 'upload' | 'self-signed';
+  nodeId?: number;
+  email: string;
+  hasToken: boolean;
+  notAfter?: string;
+  issuer: string;
+  autoRenew: boolean;
+  status: 'pending' | 'issuing' | 'valid' | 'failed';
+  lastError?: string;
+  log?: string;
+  issuedAt?: string;
+  createdAt: string;
+  usedBy: string[];
+}
+
+export interface TLSInfo {
+  settings: { panelCertId?: number; subCertId?: number };
+  panelTls: boolean;
+  subTls: boolean;
+  subListen: boolean;
+}
+
+export interface UserConnection {
+  nodeId: number;
+  nodeName?: string;
+  ips: string[];
+}
+
+export interface LimitSettings {
+  exact: boolean;
 }

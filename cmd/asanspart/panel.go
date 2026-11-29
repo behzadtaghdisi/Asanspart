@@ -2,6 +2,7 @@ package main
 
 import (
 	"context"
+	"crypto/tls"
 	"errors"
 	"flag"
 	"fmt"
@@ -22,6 +23,7 @@ import (
 	"github.com/behzadtaghdisi/asanspart/internal/core"
 	"github.com/behzadtaghdisi/asanspart/internal/db"
 	"github.com/behzadtaghdisi/asanspart/internal/panel/api"
+	"github.com/behzadtaghdisi/asanspart/internal/panel/certman"
 	"github.com/behzadtaghdisi/asanspart/internal/panel/syncer"
 	"github.com/behzadtaghdisi/asanspart/internal/policy"
 	"github.com/behzadtaghdisi/asanspart/internal/sysinfo"
@@ -159,8 +161,17 @@ func panelRun(args []string) error {
 		return sysinfo.PublicIPs(ctx)
 	}
 	sync := syncer.New(svc, log)
+	certMgr := certman.New(svc, sync, log)
+	certSrc := certman.NewSource(svc, log)
+	// A certificate chosen in the panel's settings turns HTTPS on for the
+	// panel (and the subscription listener) even without one in the config.
+	tlsSet, _ := svc.TLSSettings(ctx)
+	panelStoreTLS := tlsSet.PanelCertID != nil && certSrc.Chosen(ctx, "panel") != nil
+	subStoreTLS := c.SubListen != "" && tlsSet.SubCertID != nil && certSrc.Chosen(ctx, "subscription") != nil
+	tlsOn := c.TLSCert != "" || c.ACMEDomain != "" || panelStoreTLS
 	server := api.New(svc, api.Options{BasePath: c.BasePath, TrustProxy: c.TrustProxy, SubPath: c.SubPath,
-		SubTitle: c.SubTitle, SubBaseURL: c.SubBaseURL, SubPathAliases: c.SubPathAliases, Nodes: sync, Logger: log})
+		SubTitle: c.SubTitle, SubBaseURL: c.SubBaseURL, SubPathAliases: c.SubPathAliases, Nodes: sync, Logger: log,
+		Certs: certActions{certMgr, certSrc}, PanelTLS: tlsOn, SubTLS: subStoreTLS, SubListen: c.SubListen})
 	newServer := func(addr string, h http.Handler) *http.Server {
 		return &http.Server{
 			Addr:              addr,
@@ -174,8 +185,11 @@ func panelRun(args []string) error {
 	srv := newServer(c.Listen, server.Handler())
 	servers := []*http.Server{srv}
 	errc := make(chan error, 3)
-	tlsOn := c.TLSCert != "" || c.ACMEDomain != ""
 
+	// Port 80 answers certificate challenges: the panel's own certificates
+	// and the Let's Encrypt one of the config file.
+	var autocertFallback func(*tls.ClientHelloInfo) (*tls.Certificate, error)
+	var challengeNext http.Handler
 	if c.ACMEDomain != "" {
 		cache := c.ACMECacheDir
 		if cache == "" {
@@ -183,34 +197,56 @@ func panelRun(args []string) error {
 		}
 		m := tlsutil.ACME(c.ACMEDomain, c.ACMEEmail, cache)
 		srv.TLSConfig = m.TLSConfig()
+		autocertFallback = m.GetCertificate
+		challengeNext = tlsutil.ChallengeHandler(m)
 		// Let's Encrypt checks the domain through port 80 (and through port
 		// 443 when the panel listens there).
-		challenge := newServer(":80", tlsutil.ChallengeHandler(m))
+		challenge := newServer(":80", certMgr.Challenges.Handler(challengeNext))
 		servers = append(servers, challenge)
+		certMgr.Port80Busy = true
 		go func() {
 			if err := challenge.ListenAndServe(); err != nil && !errors.Is(err, http.ErrServerClosed) {
+				certMgr.Port80Busy = false
 				log.Warn("certificate challenge port 80 unavailable; renewals may fail", "error", err)
 			}
 		}()
 	}
+	switch {
+	case c.ACMEDomain != "":
+		srv.TLSConfig.GetCertificate = certSrc.GetCertificate("panel", autocertFallback)
+	case c.TLSCert != "":
+		pair, err := tls.LoadX509KeyPair(c.TLSCert, c.TLSKey)
+		if err != nil {
+			return err
+		}
+		srv.TLSConfig = &tls.Config{GetCertificate: certSrc.GetCertificate("panel",
+			func(*tls.ClientHelloInfo) (*tls.Certificate, error) { return &pair, nil })}
+	case panelStoreTLS:
+		srv.TLSConfig = &tls.Config{GetCertificate: certSrc.GetCertificate("panel", nil)}
+	}
 	if c.SubListen != "" {
 		sub := newServer(c.SubListen, server.SubscriptionHandler())
 		servers = append(servers, sub)
+		if subStoreTLS {
+			sub.TLSConfig = &tls.Config{GetCertificate: certSrc.GetCertificate("subscription", nil)}
+		}
 		go func() {
-			log.Info("subscriptions listening", "addr", c.SubListen)
-			errc <- sub.ListenAndServe()
+			log.Info("subscriptions listening", "addr", c.SubListen, "tls", subStoreTLS)
+			if subStoreTLS {
+				errc <- sub.ListenAndServeTLS("", "")
+			} else {
+				errc <- sub.ListenAndServe()
+			}
 		}()
 	}
+	go certMgr.Run(ctx)
 	go sync.Run(ctx)
 
 	go func() {
 		log.Info("panel listening", "version", buildinfo.Version, "addr", c.Listen, "tls", tlsOn)
-		switch {
-		case c.ACMEDomain != "":
+		if tlsOn {
 			errc <- srv.ListenAndServeTLS("", "")
-		case c.TLSCert != "":
-			errc <- srv.ListenAndServeTLS(c.TLSCert, c.TLSKey)
-		default:
+		} else {
 			errc <- srv.ListenAndServe()
 		}
 	}()
@@ -308,3 +344,12 @@ func adminResetPassword(args []string, stdout io.Writer) error {
 	fmt.Fprintf(stdout, "New password for %s: %s\n", *username, pw)
 	return nil
 }
+
+// certActions joins the certificate manager and the HTTPS source for the API.
+type certActions struct {
+	m   *certman.Manager
+	src *certman.Source
+}
+
+func (c certActions) Kick()   { c.m.Kick() }
+func (c certActions) Forget() { c.src.Forget() }

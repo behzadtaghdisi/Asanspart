@@ -5,7 +5,10 @@
 package api
 
 import (
+	"github.com/behzadtaghdisi/asanspart/internal/node/nodeapi"
 	"github.com/behzadtaghdisi/asanspart/internal/panel/subpage"
+	"github.com/behzadtaghdisi/asanspart/internal/probe"
+	"github.com/behzadtaghdisi/asanspart/internal/warp"
 
 	"context"
 	"crypto/rand"
@@ -53,13 +56,26 @@ type Options struct {
 	// SubPathAliases are more paths that serve subscriptions.
 	SubPathAliases []string
 	// Nodes runs actions on nodes right away, such as a restart.
-	Nodes  NodeActions
-	Logger *slog.Logger
+	Nodes NodeActions
+	// Certs issues certificates and serves them to the HTTPS listeners.
+	Certs CertActions
+	// PanelTLS and SubTLS say whether the panel and the subscription
+	// listener serve HTTPS now; SubListen is the subscription listener's
+	// address, empty when there is none.
+	PanelTLS, SubTLS bool
+	SubListen        string
+	Logger           *slog.Logger
 }
 
 // NodeActions is what the syncer offers the API.
 type NodeActions interface {
 	NodeAction(ctx context.Context, nodeID int64, action string) error
+	// UserConnections returns where a user is connected from, per node.
+	UserConnections(userID int64) []core.UserConnection
+	// Probe tests an outbound or a Psiphon tunnel from a node.
+	Probe(ctx context.Context, nodeID int64, req nodeapi.ProbeRequest) (*probe.Result, error)
+	// Warp registers a WARP device from a node's network.
+	Warp(ctx context.Context, nodeID int64, license string) (*warp.Account, error)
 }
 
 // Server serves the API.
@@ -211,6 +227,7 @@ func (s *Server) routes() {
 	m.HandleFunc("POST /api/users", s.authed(s.createUser))
 	m.HandleFunc("POST /api/users/batch", s.authed(s.createUsers))
 	m.HandleFunc("GET /api/users/{id}", s.authed(s.getUser))
+	m.HandleFunc("GET /api/users/{id}/connections", s.authed(s.userConnections))
 	m.HandleFunc("PATCH /api/users/{id}", s.authed(s.updateUser))
 	m.HandleFunc("DELETE /api/users/{id}", s.authed(s.deleteUser))
 	m.HandleFunc("POST /api/users/{id}/extend", s.authed(s.extendUser))
@@ -219,6 +236,8 @@ func (s *Server) routes() {
 
 	s.nodeRoutes()
 	s.assetRoutes()
+	s.outboundRoutes()
+	s.certificateRoutes()
 	m.HandleFunc("GET /api/audit", s.authed(s.listAudit))
 	m.HandleFunc("POST /api/tools/parse-outbound", s.authed(s.parseOutbound))
 	m.HandleFunc("GET /api/dashboard", s.authed(func(r *http.Request, a *core.Actor) (any, error) {

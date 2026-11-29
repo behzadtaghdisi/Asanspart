@@ -9,7 +9,7 @@ import { useMe } from '../lib/auth';
 import { fieldError } from '../lib/errors';
 import { useI18n } from '../lib/i18n';
 import { useAction } from '../lib/queries';
-import type { SubSettings as S } from '../lib/types';
+import type { LimitSettings, SubSettings as S } from '../lib/types';
 
 export default function SubSettings() {
   const i = useI18n();
@@ -107,6 +107,7 @@ export default function SubSettings() {
           </Grid.Col>
           <Grid.Col span={{ base: 12, lg: 5 }}>
             <Stack>
+              <LimitsCard />
               <Card>
                 <Text fw={800} mb="xs">
                   {t('شکل لینک کاربرها', 'What user links look like')}
@@ -144,5 +145,36 @@ export default function SubSettings() {
         </Grid>
       )}
     </>
+  );
+}
+
+/** How nodes enforce users' limits. */
+function LimitsCard() {
+  const i = useI18n();
+  const { t } = i;
+  const q = useQuery({ queryKey: ['settings', 'limits'], queryFn: () => get<LimitSettings>('/settings/limits') });
+  const save = useAction((body: LimitSettings) => put<LimitSettings>('/settings/limits', body), { invalidate: ['settings'], success: t('ذخیره شد', 'Saved') });
+  return (
+    <Card>
+      <Text fw={800} mb={4}>
+        {t('اعمال محدودیت روی نودها', 'Limits on nodes')}
+      </Text>
+      <Text size="xs" c="dimmed" mb="sm">
+        {t(
+          'نودها حجم، تاریخ، سرعت و تعداد IP هر کاربر را خودشان و لحظه‌ای اعمال می‌کنند؛ کاربری که حجمش تمام شود همان لحظه قطع می‌شود، حتی وسط دانلود.',
+          'Nodes enforce each user’s traffic, end date, speed and IP count themselves, live; a user who runs out is cut off at that moment, even in the middle of a download.',
+        )}
+      </Text>
+      <Switch
+        checked={q.data?.exact ?? true}
+        disabled={!q.data}
+        onChange={(e) => save.mutate({ exact: e.currentTarget.checked })}
+        label={t('شمارش دقیق ترافیک', 'Exact traffic counting')}
+        description={t(
+          'Xray در XTLS Vision (splice) ترافیک را فقط آخر اتصال می‌شمارد؛ با این گزینه برای کاربرانِ دارای حجم، splice خاموش می‌شود تا هیچ بایتی بیشتر از حجمشان رد نشود. کمی CPU بیشتر مصرف می‌شود.',
+          'In XTLS Vision (splice) Xray counts traffic only when a connection ends; this turns splice off for users with a traffic limit so not one byte passes beyond their limit. Uses a little more CPU.',
+        )}
+      />
+    </Card>
   );
 }

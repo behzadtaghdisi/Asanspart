@@ -392,7 +392,9 @@ EOF
     fi
   fi
   open_firewall "$PORT"
-  [[ "$MODE" == acme ]] && open_firewall 80
+  # Port 80 answers Let's Encrypt when the panel issues certificates (the
+  # "Certificates" page); nothing listens there otherwise.
+  open_firewall 80
   [[ "$MODE" == selfsigned ]] && open_firewall "$SUB_PORT"
 
   local url; url="$("$BIN" panel url -config "$PANEL_CONF" -host "${DOMAIN:-${ip:-SERVER-IP}}" 2>/dev/null || true)"
@@ -500,6 +502,9 @@ EOF
   local ip1
   for ip1 in ${PANEL_IP//,/ }; do open_firewall "$API_PORT" "$ip1"; done
   [[ -n "$PANEL_IP" ]] || open_firewall "$API_PORT"
+  # The node answers Let's Encrypt on port 80 only while the panel issues a
+  # certificate for this server's domain.
+  open_firewall 80
 
   if [[ -n "$SETUP" ]]; then
     say ""

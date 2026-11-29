@@ -22,6 +22,8 @@ import (
 	"time"
 
 	"github.com/behzadtaghdisi/asanspart/internal/node/nodeapi"
+	"github.com/behzadtaghdisi/asanspart/internal/probe"
+	"github.com/behzadtaghdisi/asanspart/internal/warp"
 )
 
 // Client calls one node.
@@ -59,7 +61,7 @@ func New(address string, key nodeapi.Key) *Client {
 	return &Client{
 		base:   "https://" + net.JoinHostPort(address, strconv.Itoa(key.Port)),
 		secret: key.Secret,
-		http:   &http.Client{Transport: tr, Timeout: 60 * time.Second},
+		http:   &http.Client{Transport: tr, Timeout: 2 * time.Minute},
 	}
 }
 
@@ -106,13 +108,13 @@ func (c *Client) Apply(ctx context.Context, req nodeapi.ApplyRequest) (*nodeapi.
 	return &res, c.do(ctx, http.MethodPost, "/v1/apply", req, &res)
 }
 
-// Traffic acknowledges the last saved batch and fetches the next.
-func (c *Client) Traffic(ctx context.Context, ack uint64) (*nodeapi.TrafficResponse, error) {
+// Traffic acknowledges the saved batches, sends limits and fetches the
+// traffic not saved yet.
+func (c *Client) Traffic(ctx context.Context, req nodeapi.TrafficRequest) (*nodeapi.TrafficResponse, error) {
 	var res nodeapi.TrafficResponse
-	return &res, c.do(ctx, http.MethodPost, "/v1/traffic", nodeapi.TrafficRequest{Ack: ack}, &res)
+	return &res, c.do(ctx, http.MethodPost, "/v1/traffic", req, &res)
 }
 
-// Close releases idle connections.
 // Stop shuts Xray down until the next Apply.
 func (c *Client) Stop(ctx context.Context) error {
 	var out map[string]string
@@ -123,6 +125,25 @@ func (c *Client) Stop(ctx context.Context) error {
 func (c *Client) Restart(ctx context.Context, what string) error {
 	var out map[string]string
 	return c.do(ctx, http.MethodPost, "/v1/restart", nodeapi.RestartRequest{What: what}, &out)
+}
+
+// Probe tests an outbound or a Psiphon tunnel from the node.
+func (c *Client) Probe(ctx context.Context, req nodeapi.ProbeRequest) (*probe.Result, error) {
+	var res probe.Result
+	return &res, c.do(ctx, http.MethodPost, "/v1/probe", req, &res)
+}
+
+// ACMEChallenge makes the node answer (or, with an empty keyAuth, stop
+// answering) an ACME HTTP-01 challenge on its port 80.
+func (c *Client) ACMEChallenge(ctx context.Context, token, keyAuth string) error {
+	var out map[string]string
+	return c.do(ctx, http.MethodPost, "/v1/acme", nodeapi.ACMERequest{Token: token, KeyAuth: keyAuth}, &out)
+}
+
+// Warp registers a WARP device from the node's network.
+func (c *Client) Warp(ctx context.Context, license string) (*warp.Account, error) {
+	var res warp.Account
+	return &res, c.do(ctx, http.MethodPost, "/v1/warp", nodeapi.WarpRequest{License: license}, &res)
 }
 
 // PutAsset uploads a file to the node's asset folder.
@@ -156,4 +177,5 @@ func (c *Client) DeleteAsset(ctx context.Context, name string) error {
 	return c.do(ctx, http.MethodDelete, "/v1/assets/"+url.PathEscape(name), nil, &out)
 }
 
+// Close releases idle connections.
 func (c *Client) Close() { c.http.CloseIdleConnections() }

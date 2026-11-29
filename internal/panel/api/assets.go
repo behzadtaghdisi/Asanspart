@@ -49,6 +49,16 @@ func (s *Server) assetRoutes() {
 		}
 		return s.svc.SaveSubscriptionSettings(r.Context(), a, in)
 	}))
+	m.HandleFunc("GET /api/settings/limits", s.authed(func(r *http.Request, a *core.Actor) (any, error) {
+		return s.svc.GetLimitSettings(r.Context(), a)
+	}))
+	m.HandleFunc("PUT /api/settings/limits", s.authed(func(r *http.Request, a *core.Actor) (any, error) {
+		var in core.LimitSettings
+		if err := decode(r, &in); err != nil {
+			return nil, err
+		}
+		return s.svc.SaveLimitSettings(r.Context(), a, in)
+	}))
 	m.HandleFunc("GET /api/template-variables", s.authed(func(r *http.Request, a *core.Actor) (any, error) {
 		return core.TemplateVariables, nil
 	}))

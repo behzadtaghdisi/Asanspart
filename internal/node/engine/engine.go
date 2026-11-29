@@ -31,6 +31,7 @@ import (
 	vlessin "github.com/xtls/xray-core/proxy/vless/inbound"
 	vmessin "github.com/xtls/xray-core/proxy/vmess/inbound"
 
+	"github.com/behzadtaghdisi/asanspart/internal/node/guard"
 	"github.com/behzadtaghdisi/asanspart/internal/xrayconf"
 )
 
@@ -60,6 +61,7 @@ type Engine struct {
 	baseHash string
 	inbounds map[string]*running
 	pending  map[int64]Traffic
+	guard    *guard.Guard
 }
 
 type running struct {
@@ -70,6 +72,14 @@ type running struct {
 // New returns an engine that runs nothing yet.
 func New() *Engine {
 	return &Engine{inbounds: map[string]*running{}, pending: map[int64]Traffic{}}
+}
+
+// SetGuard puts g in front of Xray from the next start on: it enforces
+// per-user limits and cuts off removed users' open connections.
+func (e *Engine) SetGuard(g *guard.Guard) {
+	e.mu.Lock()
+	e.guard = g
+	e.mu.Unlock()
 }
 
 // Running reports whether Xray is running.
@@ -189,6 +199,7 @@ func (e *Engine) restart(base []byte, inbounds []xrayconf.Inbound, desired map[s
 	if err != nil {
 		return fmt.Errorf("invalid Xray config: %w", err)
 	}
+	guard.Install(cfg, e.guard)
 
 	// Ports must be free before the new instance starts, so the old one
 	// stops first; its traffic is read before it goes.
@@ -220,6 +231,7 @@ func (e *Engine) startFrom(full []byte) {
 	if err != nil {
 		return
 	}
+	guard.Install(cfg, e.guard)
 	inst, err := core.New(cfg)
 	if err != nil {
 		return
@@ -256,6 +268,10 @@ func (e *Engine) syncUsers(ctx context.Context, desired map[string]map[string]st
 			if want[email] != cj {
 				if err := removeUser(ctx, im, tag, email); err != nil {
 					return res, err
+				}
+				// Xray keeps a removed user's open connections; end them.
+				if e.guard != nil {
+					e.guard.Kill(email, tag)
 				}
 				delete(r.clients, email)
 				res.Removed++

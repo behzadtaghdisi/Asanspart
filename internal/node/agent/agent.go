@@ -18,6 +18,7 @@ import (
 	"encoding/json"
 	"encoding/pem"
 	"errors"
+	"fmt"
 	"io"
 	"log/slog"
 	"math/big"
@@ -32,9 +33,15 @@ import (
 	"time"
 
 	"github.com/behzadtaghdisi/asanspart/internal/buildinfo"
+	"github.com/behzadtaghdisi/asanspart/internal/certs"
 	"github.com/behzadtaghdisi/asanspart/internal/node/engine"
+	"github.com/behzadtaghdisi/asanspart/internal/node/guard"
 	"github.com/behzadtaghdisi/asanspart/internal/node/nodeapi"
+	"github.com/behzadtaghdisi/asanspart/internal/node/psiphon"
+	"github.com/behzadtaghdisi/asanspart/internal/probe"
 	"github.com/behzadtaghdisi/asanspart/internal/sysinfo"
+	"github.com/behzadtaghdisi/asanspart/internal/warp"
+	"github.com/behzadtaghdisi/asanspart/internal/xrayconf"
 )
 
 // Files in the data directory.
@@ -44,6 +51,7 @@ const (
 	secretFile  = "secret"
 	stateFile   = "state.json"
 	trafficFile = "traffic.json"
+	limitsFile  = "limits.json"
 )
 
 // Config configures the node service.
@@ -55,6 +63,8 @@ type Config struct {
 	// PanelIPs, when set, are the only addresses allowed to call the API.
 	PanelIPs []string
 	Logger   *slog.Logger
+	// ACMEAddr is where certificate challenges are answered; empty is ":80".
+	ACMEAddr string
 }
 
 // Init creates the node's certificate and secret if they do not exist and
@@ -200,11 +210,12 @@ type Agent struct {
 	stateHash string
 	lastApply time.Time
 	lastError string
-	// batch numbers the traffic reports. sent is the traffic in report
-	// batch, kept until the panel acknowledges it; pending is what came in
-	// after it and goes in the next report.
+	// Traffic is kept as a log of batches. epoch names the log, batch is
+	// the newest batch number, batches are those the panel has not
+	// acknowledged and pending is what came in after the newest.
+	epoch   string
 	batch   uint64
-	sent    map[int64]engine.Traffic
+	batches []nodeapi.TrafficBatch
 	pending map[int64]engine.Traffic
 
 	assetMu    sync.Mutex
@@ -214,15 +225,37 @@ type Agent struct {
 	// switched the node off.
 	last    savedState
 	stopped bool
+
+	// guard enforces limits inside Xray; limits are those the panel sent.
+	guard         *guard.Guard
+	limits        map[int64]nodeapi.UserLimit
+	limitsVersion uint64
+
+	psiphon *psiphon.Manager
+
+	// acme answers certificate challenges on port 80 while the panel
+	// issues a certificate for this node's domain.
+	acmeMu   sync.Mutex
+	acme     *certs.Challenges
+	acmeStop func() error
 }
 
 // stoppedHash is the state hash a switched-off node reports.
 const stoppedHash = "stopped"
 
 type savedTraffic struct {
+	Epoch   string                   `json:"epoch,omitempty"`
 	Batch   uint64                   `json:"batch"`
-	Sent    map[int64]engine.Traffic `json:"sent"`
+	Batches []nodeapi.TrafficBatch   `json:"batches,omitempty"`
 	Pending map[int64]engine.Traffic `json:"pending"`
+	// Sent is the unacknowledged report of nodes before batches.
+	Sent map[int64]engine.Traffic `json:"sent,omitempty"`
+}
+
+type savedLimits struct {
+	Version uint64                      `json:"version"`
+	Exact   bool                        `json:"exact"`
+	Users   map[int64]nodeapi.UserLimit `json:"users"`
 }
 
 type savedState struct {
@@ -242,8 +275,9 @@ func New(cfg Config) (*Agent, error) {
 		return nil, errors.New("the node is not initialized; run: asanspart node init")
 	}
 	a := &Agent{cfg: cfg, log: cfg.Logger, engine: engine.New(), secret: []byte(strings.TrimSpace(string(secret))),
-		started: time.Now(), sent: map[int64]engine.Traffic{}, pending: map[int64]engine.Traffic{},
-		assetCache: map[string]assetHash{}}
+		started: time.Now(), pending: map[int64]engine.Traffic{}, assetCache: map[string]assetHash{},
+		guard: guard.New(), limits: map[int64]nodeapi.UserLimit{}, psiphon: psiphon.New(cfg.DataDir, cfg.Logger)}
+	a.engine.SetGuard(a.guard)
 	// Xray looks up files such as geoip.dat by name in this folder.
 	if err := os.MkdirAll(a.assetDir(), 0o755); err == nil {
 		os.Setenv("XRAY_LOCATION_ASSET", a.assetDir()) //nolint:errcheck
@@ -273,20 +307,32 @@ func New(cfg Config) (*Agent, error) {
 	}
 	var st savedTraffic
 	if readJSON(filepath.Join(cfg.DataDir, trafficFile), &st) == nil {
-		a.batch = st.Batch
-		if st.Sent != nil {
-			a.sent = st.Sent
-		}
+		a.epoch, a.batch, a.batches = st.Epoch, st.Batch, st.Batches
 		if st.Pending != nil {
 			a.pending = st.Pending
 		}
+		if len(st.Sent) > 0 {
+			// Saved by a node before batches: the report it sent last.
+			a.batches = append(a.batches, nodeapi.TrafficBatch{N: st.Batch, Users: st.Sent})
+		}
 	} else {
 		// A node without saved traffic starts its report numbers at a random
-		// point, so a reinstalled node does not repeat a number the panel
-		// already counted and have that report skipped.
+		// point, so even a panel that does not know epochs never skips its
+		// reports as already counted.
 		var b [4]byte
 		rand.Read(b[:]) //nolint:errcheck
 		a.batch = uint64(binary.BigEndian.Uint32(b[:])) << 16
+	}
+	if a.epoch == "" {
+		var b [8]byte
+		rand.Read(b[:]) //nolint:errcheck
+		a.epoch = hex.EncodeToString(b[:])
+	}
+	var lim savedLimits
+	if readJSON(filepath.Join(cfg.DataDir, limitsFile), &lim) == nil && lim.Users != nil {
+		a.limits, a.limitsVersion = lim.Users, lim.Version
+		a.guard.SetExact(lim.Exact)
+		a.guard.SetLimits(guardLimits(a.limits))
 	}
 	var saved savedState
 	if readJSON(filepath.Join(cfg.DataDir, stateFile), &saved) == nil {
@@ -296,6 +342,7 @@ func New(cfg Config) (*Agent, error) {
 		a.stateHash = stoppedHash
 		a.log.Info("the panel switched this node off; Xray stays stopped")
 	} else if len(saved.State.Config) > 0 {
+		a.psiphon.Sync(psiphon.Specs(saved.State.Config))
 		if _, err := a.engine.Apply(context.Background(), saved.State); err != nil {
 			a.lastError = "restoring the last state: " + err.Error()
 			a.log.Error("restore last state", "error", err)
@@ -335,6 +382,9 @@ func (a *Agent) Handler() http.Handler {
 	mux.HandleFunc("POST /v1/traffic", a.traffic)
 	mux.HandleFunc("POST /v1/stop", a.stop)
 	mux.HandleFunc("POST /v1/restart", a.restart)
+	mux.HandleFunc("POST /v1/probe", a.probe)
+	mux.HandleFunc("POST /v1/warp", a.warp)
+	mux.HandleFunc("POST /v1/acme", a.acmeChallenge)
 	mux.HandleFunc("PUT /v1/assets/{name}", a.putAsset)
 	mux.HandleFunc("DELETE /v1/assets/{name}", a.deleteAsset)
 	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
@@ -388,6 +438,7 @@ func (a *Agent) status(w http.ResponseWriter, r *http.Request) {
 	info := sysinfo.Default.Read()
 	st.System = &info
 	st.Assets = a.assetHashes()
+	st.Psiphon = a.psiphon.Status()
 	writeJSON(w, http.StatusOK, st)
 }
 
@@ -399,6 +450,8 @@ func (a *Agent) apply(w http.ResponseWriter, r *http.Request) {
 	}
 	a.mu.Lock()
 	defer a.mu.Unlock()
+	// Psiphon tunnels start first: Xray's outbounds point at them.
+	a.psiphon.Sync(psiphon.Specs(req.State.Config))
 	res, err := a.engine.Apply(r.Context(), req.State)
 	a.lastApply = time.Now()
 	if err != nil {
@@ -424,10 +477,12 @@ func (a *Agent) stop(w http.ResponseWriter, r *http.Request) {
 	a.mu.Lock()
 	defer a.mu.Unlock()
 	a.collect()
+	a.save()
 	if err := a.engine.Close(); err != nil {
 		a.log.Warn("stop xray", "error", err)
 	}
 	a.engine.Invalidate()
+	a.psiphon.Close()
 	a.stopped, a.stateHash = true, stoppedHash
 	a.last.Stopped = true
 	if err := writeJSONFile(filepath.Join(a.cfg.DataDir, stateFile), a.last); err != nil {
@@ -464,6 +519,7 @@ func (a *Agent) restart(w http.ResponseWriter, r *http.Request) {
 	case "service":
 		a.mu.Lock()
 		a.collect()
+		a.save()
 		a.mu.Unlock()
 		a.log.Info("restarting the node service at the panel's request")
 		writeJSON(w, http.StatusOK, map[string]string{})
@@ -476,15 +532,10 @@ func (a *Agent) restart(w http.ResponseWriter, r *http.Request) {
 	}
 }
 
-// collect moves the engine's new traffic into pending and saves it, so it
-// survives a restart of the node.
+// collect moves the engine's new traffic into pending. save writes it to
+// disk, so it survives a restart of the node.
 func (a *Agent) collect() {
-	fresh := a.engine.TakeTraffic()
-	if len(fresh) == 0 {
-		return
-	}
-	merge(a.pending, fresh)
-	a.save()
+	merge(a.pending, a.engine.TakeTraffic())
 }
 
 func merge(dst, src map[int64]engine.Traffic) {
@@ -497,35 +548,234 @@ func merge(dst, src map[int64]engine.Traffic) {
 }
 
 func (a *Agent) save() {
-	if err := writeJSONFile(filepath.Join(a.cfg.DataDir, trafficFile), savedTraffic{Batch: a.batch, Sent: a.sent, Pending: a.pending}); err != nil {
+	if err := writeJSONFile(filepath.Join(a.cfg.DataDir, trafficFile), savedTraffic{Epoch: a.epoch, Batch: a.batch,
+		Batches: a.batches, Pending: a.pending}); err != nil {
 		a.log.Error("save traffic", "error", err)
 	}
 }
 
+// maxBatches bounds the log while the panel cannot save. Batches older than
+// the last request were never saved (the panel acknowledges all it saved in
+// its next request, and it calls one node at a time), so merging them is safe.
+const maxBatches = 20
+
 func (a *Agent) traffic(w http.ResponseWriter, r *http.Request) {
 	var req nodeapi.TrafficRequest
-	if err := json.NewDecoder(io.LimitReader(r.Body, 1<<20)).Decode(&req); err != nil {
+	if err := json.NewDecoder(io.LimitReader(r.Body, 64<<20)).Decode(&req); err != nil {
 		writeJSON(w, http.StatusBadRequest, nodeapi.Error{Error: "invalid body: " + err.Error()})
 		return
 	}
 	a.mu.Lock()
 	defer a.mu.Unlock()
-	// The panel saves a report and its number together, so an ack of the
-	// last number means that report is counted. Any other ack means it was
-	// not, and it goes again inside the new report.
-	if req.Ack == a.batch {
-		a.sent = map[int64]engine.Traffic{}
+	// The panel saves batches and their numbers together. Every batch up to
+	// the acknowledged number is counted; the rest go again. An ack from
+	// another log (a reinstalled node) acknowledges nothing here. A panel
+	// before epochs sends none.
+	if req.AckEpoch == "" || req.AckEpoch == a.epoch {
+		kept := a.batches[:0]
+		for _, b := range a.batches {
+			if b.N > req.Ack {
+				kept = append(kept, b)
+			}
+		}
+		a.batches = kept
+	}
+	if len(a.batches) > maxBatches {
+		merged := nodeapi.TrafficBatch{Users: map[int64]engine.Traffic{}}
+		for _, b := range a.batches {
+			merge(merged.Users, b.Users)
+			merged.N = b.N
+		}
+		a.batches = []nodeapi.TrafficBatch{merged}
 	}
 	a.collect()
-	merge(a.sent, a.pending)
-	a.pending = map[int64]engine.Traffic{}
-	a.batch++
-	a.save()
-	users := make(map[int64]engine.Traffic, len(a.sent))
-	for id, t := range a.sent {
-		users[id] = t
+	if len(a.pending) > 0 {
+		a.batch++
+		a.batches = append(a.batches, nodeapi.TrafficBatch{N: a.batch, Users: a.pending})
+		a.pending = map[int64]engine.Traffic{}
 	}
-	writeJSON(w, http.StatusOK, nodeapi.TrafficResponse{Batch: a.batch, Users: users, Online: a.engine.Online()})
+	if req.Limits != nil {
+		a.applyLimits(req.Limits)
+	}
+	a.enforce()
+	a.save()
+
+	res := nodeapi.TrafficResponse{Batch: a.batch, Users: map[int64]engine.Traffic{}, Online: a.engine.Online(),
+		Epoch: a.epoch, Batches: append([]nodeapi.TrafficBatch{}, a.batches...), LimitsVersion: a.limitsVersion}
+	for _, b := range a.batches {
+		merge(res.Users, b.Users)
+	}
+	if rejected, cut := a.guard.Report(); len(rejected) > 0 || len(cut) > 0 {
+		g := &nodeapi.GuardReport{IPRejected: map[int64]int{}}
+		for email, n := range rejected {
+			if id, ok := xrayconf.ParseEmail(email); ok {
+				g.IPRejected[id] = n
+			}
+		}
+		for _, email := range cut {
+			if id, ok := xrayconf.ParseEmail(email); ok {
+				g.Cut = append(g.Cut, id)
+			}
+		}
+		res.Guard = g
+	}
+	writeJSON(w, http.StatusOK, res)
+}
+
+// applyLimits takes the limits the panel sent. An update made for another
+// version than the node holds is ignored; the node's version in the answer
+// makes the panel send them all.
+func (a *Agent) applyLimits(u *nodeapi.LimitsUpdate) {
+	if !u.Full && u.Base != a.limitsVersion {
+		return
+	}
+	a.guard.SetExact(u.Exact)
+	if u.Full {
+		a.limits = map[int64]nodeapi.UserLimit{}
+		for id, l := range u.Users {
+			a.limits[id] = l
+		}
+		a.guard.SetLimits(guardLimits(a.limits))
+	} else {
+		set := map[string]guard.Limit{}
+		for id, l := range u.Users {
+			a.limits[id] = l
+			set[xrayconf.Email(id)] = guardLimit(l)
+		}
+		var remove []string
+		for _, id := range u.Remove {
+			delete(a.limits, id)
+			remove = append(remove, xrayconf.Email(id))
+		}
+		a.guard.UpdateLimits(set, remove)
+	}
+	a.limitsVersion = u.Version
+	if len(u.Users) > 0 || len(u.Remove) > 0 || u.Full {
+		if err := writeJSONFile(filepath.Join(a.cfg.DataDir, limitsFile), savedLimits{Version: a.limitsVersion,
+			Exact: u.Exact, Users: a.limits}); err != nil {
+			a.log.Error("save limits", "error", err)
+		}
+	}
+}
+
+func guardLimits(m map[int64]nodeapi.UserLimit) map[string]guard.Limit {
+	out := make(map[string]guard.Limit, len(m))
+	for id, l := range m {
+		out[xrayconf.Email(id)] = guardLimit(l)
+	}
+	return out
+}
+
+func guardLimit(l nodeapi.UserLimit) guard.Limit {
+	g := guard.Limit{SpeedUp: l.SpeedUp, SpeedDown: l.SpeedDown, IPs: l.IPs, RemoteIPs: l.RemoteIPs, Quota: l.Quota}
+	if l.Expire > 0 {
+		g.Expire = time.Unix(l.Expire, 0)
+	}
+	return g
+}
+
+// unsaved returns the traffic of a user the panel has not acknowledged:
+// what quotas are counted against.
+func (a *Agent) unsaved(id int64) int64 {
+	var n int64
+	for _, b := range a.batches {
+		t := b.Users[id]
+		n += t.Up + t.Down
+	}
+	t := a.pending[id]
+	return n + t.Up + t.Down
+}
+
+// enforce cuts off users out of time or traffic. The caller holds a.mu and
+// has collected the engine's traffic.
+func (a *Agent) enforce() {
+	if len(a.limits) == 0 {
+		return
+	}
+	a.guard.Enforce(func(email string) int64 {
+		id, ok := xrayconf.ParseEmail(email)
+		if !ok {
+			return 0
+		}
+		return a.unsaved(id)
+	})
+}
+
+// probe tests an outbound, or a Psiphon tunnel, from this node's network.
+func (a *Agent) probe(w http.ResponseWriter, r *http.Request) {
+	var req nodeapi.ProbeRequest
+	if err := json.NewDecoder(io.LimitReader(r.Body, 1<<20)).Decode(&req); err != nil {
+		writeJSON(w, http.StatusBadRequest, nodeapi.Error{Error: "invalid body"})
+		return
+	}
+	timeout := time.Duration(req.TimeoutSec) * time.Second
+	if timeout <= 0 || timeout > 100*time.Second {
+		timeout = 20 * time.Second
+	}
+	if req.Psiphon != "" || req.PsiphonAny {
+		country := strings.ToUpper(req.Psiphon)
+		if req.PsiphonAny {
+			country = ""
+		}
+		port, stop, err := a.psiphon.Tunnel(r.Context(), country, timeout)
+		if err != nil {
+			writeJSON(w, http.StatusOK, probe.Result{Error: err.Error()})
+			return
+		}
+		defer stop()
+		req.Outbound = json.RawMessage(fmt.Sprintf(`{"protocol":"socks","settings":{"servers":[{"address":"127.0.0.1","port":%d}]}}`, port))
+		timeout = 20 * time.Second
+	}
+	writeJSON(w, http.StatusOK, probe.Outbound(r.Context(), req.Outbound, timeout))
+}
+
+// acmeChallenge answers, or stops answering, an ACME HTTP-01 challenge.
+// Port 80 is opened for the first answer and closed after the last.
+func (a *Agent) acmeChallenge(w http.ResponseWriter, r *http.Request) {
+	var req nodeapi.ACMERequest
+	if err := json.NewDecoder(io.LimitReader(r.Body, 1<<16)).Decode(&req); err != nil || req.Token == "" {
+		writeJSON(w, http.StatusBadRequest, nodeapi.Error{Error: "invalid body"})
+		return
+	}
+	a.acmeMu.Lock()
+	defer a.acmeMu.Unlock()
+	if a.acme == nil {
+		a.acme = certs.NewChallenges()
+	}
+	if req.KeyAuth != "" && a.acmeStop == nil {
+		addr := a.cfg.ACMEAddr
+		if addr == "" {
+			addr = ":80"
+		}
+		start, stop := certs.Port80(addr, a.acme)
+		if err := start(); err != nil {
+			writeJSON(w, http.StatusConflict, nodeapi.Error{Error: err.Error()})
+			return
+		}
+		a.acmeStop = stop
+	}
+	a.acme.Set(req.Token, req.KeyAuth)
+	if a.acme.Len() == 0 && a.acmeStop != nil {
+		a.acmeStop() //nolint:errcheck
+		a.acmeStop = nil
+	}
+	writeJSON(w, http.StatusOK, map[string]string{})
+}
+
+// warp registers a WARP device from this node's network, for panels that
+// cannot reach Cloudflare themselves.
+func (a *Agent) warp(w http.ResponseWriter, r *http.Request) {
+	var req nodeapi.WarpRequest
+	if err := json.NewDecoder(io.LimitReader(r.Body, 1<<16)).Decode(&req); err != nil {
+		writeJSON(w, http.StatusBadRequest, nodeapi.Error{Error: "invalid body"})
+		return
+	}
+	acc, err := warp.Register(r.Context(), nil, req.License)
+	if err != nil && acc == nil {
+		writeJSON(w, http.StatusBadGateway, nodeapi.Error{Error: err.Error()})
+		return
+	}
+	writeJSON(w, http.StatusOK, acc)
 }
 
 // Run serves the API over TLS until ctx ends, saving traffic periodically.
@@ -545,15 +795,21 @@ func (a *Agent) Run(ctx context.Context) error {
 func (a *Agent) Serve(ctx context.Context, ln net.Listener) error {
 	srv := &http.Server{Handler: a.Handler(), ReadHeaderTimeout: 10 * time.Second, ReadTimeout: 2 * time.Minute, WriteTimeout: 2 * time.Minute}
 	go func() {
-		t := time.NewTicker(10 * time.Second)
+		// Every 2 seconds the node checks quotas against fresh counters;
+		// every 10 it also writes the counts to disk.
+		t := time.NewTicker(2 * time.Second)
 		defer t.Stop()
-		for {
+		for n := 1; ; n++ {
 			select {
 			case <-ctx.Done():
 				return
 			case <-t.C:
 				a.mu.Lock()
 				a.collect()
+				a.enforce()
+				if n%5 == 0 {
+					a.save()
+				}
 				a.mu.Unlock()
 			}
 		}
@@ -568,8 +824,10 @@ func (a *Agent) Serve(ctx context.Context, ln net.Listener) error {
 	err := srv.Serve(ln)
 	a.mu.Lock()
 	a.collect()
+	a.save()
 	a.mu.Unlock()
 	a.engine.Close() //nolint:errcheck
+	a.psiphon.Close()
 	if errors.Is(err, http.ErrServerClosed) {
 		return nil
 	}

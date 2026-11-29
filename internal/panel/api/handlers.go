@@ -574,3 +574,31 @@ func (s *Server) parseOutbound(r *http.Request, a *core.Actor) (any, error) {
 	}
 	return map[string]any{"items": items}, nil
 }
+
+// userConnections returns where a user is connected from right now, per
+// node, as the nodes last reported.
+func (s *Server) userConnections(r *http.Request, a *core.Actor) (any, error) {
+	id, err := pathID(r)
+	if err != nil {
+		return nil, err
+	}
+	if _, err := s.svc.GetUser(r.Context(), a, id); err != nil {
+		return nil, err
+	}
+	if s.opt.Nodes == nil {
+		return []core.UserConnection{}, nil
+	}
+	conns := s.opt.Nodes.UserConnections(id)
+	if len(conns) > 0 {
+		names := map[int64]string{}
+		if targets, err := s.svc.NodeTargets(r.Context()); err == nil {
+			for _, t := range targets {
+				names[t.ID] = t.Name
+			}
+		}
+		for i := range conns {
+			conns[i].NodeName = names[conns[i].NodeID]
+		}
+	}
+	return conns, nil
+}
