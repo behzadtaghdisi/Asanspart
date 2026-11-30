@@ -37,6 +37,7 @@ import (
 	"github.com/behzadtaghdisi/asanspart/internal/node/engine"
 	"github.com/behzadtaghdisi/asanspart/internal/node/guard"
 	"github.com/behzadtaghdisi/asanspart/internal/node/nodeapi"
+	"github.com/behzadtaghdisi/asanspart/internal/node/ovpn"
 	"github.com/behzadtaghdisi/asanspart/internal/node/psiphon"
 	"github.com/behzadtaghdisi/asanspart/internal/probe"
 	"github.com/behzadtaghdisi/asanspart/internal/sysinfo"
@@ -232,6 +233,7 @@ type Agent struct {
 	limitsVersion uint64
 
 	psiphon *psiphon.Manager
+	vpn     *ovpn.Manager
 
 	// acme answers certificate challenges on port 80 while the panel
 	// issues a certificate for this node's domain.
@@ -278,6 +280,9 @@ func New(cfg Config) (*Agent, error) {
 		started: time.Now(), pending: map[int64]engine.Traffic{}, assetCache: map[string]assetHash{},
 		guard: guard.New(), limits: map[int64]nodeapi.UserLimit{}, psiphon: psiphon.New(cfg.DataDir, cfg.Logger)}
 	a.engine.SetGuard(a.guard)
+	a.vpn = ovpn.New(cfg.DataDir, a.guard, cfg.Logger)
+	a.vpn.Installed = a.engine.ResyncOpenVPN
+	a.engine.SetOpenVPN(a.vpn)
 	// Xray looks up files such as geoip.dat by name in this folder.
 	if err := os.MkdirAll(a.assetDir(), 0o755); err == nil {
 		os.Setenv("XRAY_LOCATION_ASSET", a.assetDir()) //nolint:errcheck
@@ -384,6 +389,7 @@ func (a *Agent) Handler() http.Handler {
 	mux.HandleFunc("POST /v1/restart", a.restart)
 	mux.HandleFunc("POST /v1/probe", a.probe)
 	mux.HandleFunc("POST /v1/warp", a.warp)
+	mux.HandleFunc("POST /v1/cores/openvpn/{action}", a.openVPNCore)
 	mux.HandleFunc("POST /v1/acme", a.acmeChallenge)
 	mux.HandleFunc("PUT /v1/assets/{name}", a.putAsset)
 	mux.HandleFunc("DELETE /v1/assets/{name}", a.deleteAsset)
@@ -439,6 +445,7 @@ func (a *Agent) status(w http.ResponseWriter, r *http.Request) {
 	st.System = &info
 	st.Assets = a.assetHashes()
 	st.Psiphon = a.psiphon.Status()
+	st.Cores = &nodeapi.Cores{WireGuard: nodeapi.WireGuardCore{BuiltIn: true, Running: a.engine.WireGuardTags()}, OpenVPN: a.vpn.Status()}
 	writeJSON(w, http.StatusOK, st)
 }
 
@@ -764,6 +771,26 @@ func (a *Agent) acmeChallenge(w http.ResponseWriter, r *http.Request) {
 
 // warp registers a WARP device from this node's network, for panels that
 // cannot reach Cloudflare themselves.
+// openVPNCore installs or removes OpenVPN on this server. Both run in the
+// background; the status reports how they went.
+func (a *Agent) openVPNCore(w http.ResponseWriter, r *http.Request) {
+	var err error
+	switch r.PathValue("action") {
+	case "install":
+		err = a.vpn.Install()
+	case "uninstall":
+		err = a.vpn.Uninstall()
+	default:
+		writeJSON(w, http.StatusNotFound, map[string]string{"error": "unknown action"})
+		return
+	}
+	if err != nil {
+		writeJSON(w, http.StatusConflict, map[string]string{"error": err.Error()})
+		return
+	}
+	writeJSON(w, http.StatusAccepted, a.vpn.Status())
+}
+
 func (a *Agent) warp(w http.ResponseWriter, r *http.Request) {
 	var req nodeapi.WarpRequest
 	if err := json.NewDecoder(io.LimitReader(r.Body, 1<<16)).Decode(&req); err != nil {

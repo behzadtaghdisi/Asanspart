@@ -13,6 +13,7 @@ import (
 	"time"
 
 	"github.com/behzadtaghdisi/asanspart/internal/node/engine"
+	"github.com/behzadtaghdisi/asanspart/internal/node/ovpn"
 	"github.com/behzadtaghdisi/asanspart/internal/node/psiphon"
 )
 
@@ -115,6 +116,21 @@ type Status struct {
 	Assets map[string]string `json:"assets,omitempty"`
 	// Psiphon is the state of the node's Psiphon tunnels.
 	Psiphon []psiphon.Status `json:"psiphon,omitempty"`
+	// Cores are the optional VPN programs and their state.
+	Cores *Cores `json:"cores,omitempty"`
+}
+
+// Cores is the state of a node's VPN cores. WireGuard is built into the
+// node; OpenVPN is installed on the server only when asked.
+type Cores struct {
+	WireGuard WireGuardCore `json:"wireguard"`
+	OpenVPN   ovpn.Status   `json:"openvpn"`
+}
+
+// WireGuardCore is the state of the node's built-in WireGuard.
+type WireGuardCore struct {
+	BuiltIn bool     `json:"builtIn"`
+	Running []string `json:"running,omitempty"`
 }
 
 // ProbeRequest is the body of POST /v1/probe: test an outbound from the

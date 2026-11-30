@@ -99,7 +99,7 @@ curl -s -H "Authorization: Bearer $TOKEN" "$BASE/users?status=active&sort=expire
 | `GET /api/assets` · `PUT /api/assets/{name}` · `DELETE /api/assets/{name}` | فایل‌هایی که به همه‌ی نودها فرستاده می‌شوند (مثل `geoip.dat`). `PUT` بدنه را خام می‌گیرد (حداکثر ۱۲۸ مگابایت). |
 | `POST /api/assets/fetch` | `{name, url}`: پنل فایل را خودش از آدرس دانلود می‌کند |
 | `GET /api/nodes/{id}/setup` | دستور نصب نودی که پنل ساخته: `{setupKey, command, panelIps}` |
-| `POST /api/nodes/{id}/actions/{action}` | `sync`، `restart-xray`، `restart-service` |
+| `POST /api/nodes/{id}/actions/{action}` | `sync`، `restart-xray`، `restart-service`، `openvpn-install`، `openvpn-uninstall` (وضعیت در `cores` نود) |
 | `POST /api/tools/vless-encryption` | `{x25519: {decryption, encryption}, mlkem768: {…}}` از ابزار خود Xray |
 | `POST /api/tools/mldsa65` · `POST /api/tools/ech` | کلید ML-DSA-65 برای REALITY و کلید ECH برای TLS |
 | `GET /api/template-variables` | فهرست متغیرهای قالب |
@@ -146,6 +146,8 @@ curl -s -H "Authorization: Bearer $TOKEN" "$BASE/users?status=active&sort=expire
 | `GET /api/health` | وضعیت و نسخه |
 
 ## سابسکریپشن
+
+فایل‌های WireGuard و OpenVPN کاربر با `?file=N` روی همان لینک اشتراک دانلود می‌شوند. `GET /api/users?tag=…` بر اساس برچسب فیلتر می‌کند و `search` لینک اشتراک یا کانفیگ را هم می‌پذیرد؛ `GET /api/users/tags` برچسب‌های موجود است؛ `PUT /api/account/branding` با `{name, logo}` برند حساب را عوض می‌کند.
 
 لینک سابسکریپشن هر کاربر **بیرون از مسیر مخفی** است: `https://PANEL:PORT/sub/<subToken>`. مسیرش را `subPath` در کانفیگ پنل تعیین می‌کند. با `"subPath": "/"` لینک‌ها شکل `https://PANEL/<subToken>` می‌گیرند، مثل Remnawave، تا لینک‌های قدیمی بعد از انتقال کار کنند.
 

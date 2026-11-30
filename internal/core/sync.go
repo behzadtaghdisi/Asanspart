@@ -146,6 +146,9 @@ func (s *Service) DesiredState(ctx context.Context, nodeID int64) (engine.State,
 	if filtered, err = s.injectCertificates(ctx, filtered); err != nil {
 		return engine.State{}, "", err
 	}
+	if filtered, err = s.injectOpenVPN(ctx, filtered); err != nil {
+		return engine.State{}, "", err
+	}
 	st := engine.State{Config: filtered, Clients: map[string][]xrayconf.Client{}}
 	for _, tag := range tagOf {
 		st.Clients[tag] = []xrayconf.Client{}
@@ -156,7 +159,7 @@ func (s *Service) DesiredState(ctx context.Context, nodeID int64) (engine.State,
 		return engine.State{}, "", err
 	}
 	if len(ids) > 0 {
-		rows, err = s.DB.Query(ctx, `SELECT DISTINCT i.id, u.id, u.owner_id, u.vless_uuid::text, u.trojan_password, u.ss_password
+		rows, err = s.DB.Query(ctx, `SELECT DISTINCT i.id, u.id, u.owner_id, u.vless_uuid::text, u.trojan_password, u.ss_password, u.username
 			FROM users u
 			JOIN user_groups ug ON ug.user_id = u.id
 			JOIN groups g ON g.id = ug.group_id AND g.enabled
@@ -170,7 +173,7 @@ func (s *Service) DesiredState(ctx context.Context, nodeID int64) (engine.State,
 		for rows.Next() {
 			var inboundID, owner int64
 			var c xrayconf.Client
-			if err := rows.Scan(&inboundID, &c.ID, &owner, &c.UUID, &c.Password, &c.SSKey); err != nil {
+			if err := rows.Scan(&inboundID, &c.ID, &owner, &c.UUID, &c.Password, &c.SSKey, &c.Username); err != nil {
 				rows.Close()
 				return engine.State{}, "", err
 			}
@@ -222,8 +225,8 @@ func (s *Service) RecordNodeStatus(ctx context.Context, nodeID int64, st *nodeap
 		return err
 	}
 	_, err := s.DB.Exec(ctx, `UPDATE nodes SET connected = true, last_seen_at = $2, last_error = $3, xray_version = $4,
-		node_version = $5, state_hash = $6, system = $7, stopped = $8, psiphon = $9 WHERE id = $1`, nodeID, s.now(), st.LastError, st.XrayVersion, st.Version,
-		st.StateHash, st.System, st.Stopped, st.Psiphon)
+		node_version = $5, state_hash = $6, system = $7, stopped = $8, psiphon = $9, cores = $10 WHERE id = $1`, nodeID, s.now(), st.LastError, st.XrayVersion, st.Version,
+		st.StateHash, st.System, st.Stopped, st.Psiphon, st.Cores)
 	return err
 }
 

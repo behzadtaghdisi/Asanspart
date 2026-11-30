@@ -195,6 +195,16 @@ func (s *Server) routes() {
 	m.HandleFunc("DELETE /api/account/sessions/{id}", s.authed(s.revokeSession))
 	m.HandleFunc("POST /api/account/sessions/revoke-others", s.authed(s.revokeOthers))
 	m.HandleFunc("GET /api/account/tokens", s.authed(s.tokens))
+	m.HandleFunc("PUT /api/account/branding", s.authed(func(r *http.Request, a *core.Actor) (any, error) {
+		var in struct {
+			Name string `json:"name"`
+			Logo string `json:"logo"`
+		}
+		if err := decode(r, &in); err != nil {
+			return nil, err
+		}
+		return s.svc.SetBranding(r.Context(), a, in.Name, in.Logo)
+	}))
 	m.HandleFunc("POST /api/account/tokens", s.authed(s.createToken))
 	m.HandleFunc("DELETE /api/account/tokens/{id}", s.authed(s.deleteToken))
 
@@ -229,6 +239,9 @@ func (s *Server) routes() {
 	m.HandleFunc("POST /api/users", s.authed(s.createUser))
 	m.HandleFunc("POST /api/users/batch", s.authed(s.createUsers))
 	m.HandleFunc("GET /api/users/{id}", s.authed(s.getUser))
+	m.HandleFunc("GET /api/users/tags", s.authed(func(r *http.Request, a *core.Actor) (any, error) {
+		return s.svc.UserTags(r.Context(), a)
+	}))
 	m.HandleFunc("GET /api/users/{id}/connections", s.authed(s.userConnections))
 	m.HandleFunc("GET /api/users/{id}/usage", s.authed(func(r *http.Request, a *core.Actor) (any, error) {
 		id, err := pathID(r)

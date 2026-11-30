@@ -97,6 +97,9 @@ type conn struct {
 	tag   string
 	raw   net.Conn
 	links []any
+	// dead stops the guard's own readers and writers, for connections
+	// (WireGuard) that have no raw connection to close.
+	dead atomic.Bool
 }
 
 // New returns a guard with no limits. Exact accounting is on.
@@ -236,6 +239,7 @@ func (g *Guard) killLocked(email, tag string) {
 }
 
 func (c *conn) close() {
+	c.dead.Store(true)
 	for _, l := range c.links {
 		if i, ok := l.(interface{ Interrupt() }); ok {
 			i.Interrupt()
@@ -427,4 +431,29 @@ func wait(ctx context.Context, lim *rate.Limiter, n int) error {
 		n -= step
 	}
 	return nil
+}
+
+// Session is a connection the guard admitted from outside Xray (OpenVPN).
+type Session struct{ t *ticket }
+
+// Release ends the session's hold on its address.
+func (s *Session) Release() { s.t.release() }
+
+type killer func()
+
+func (k killer) Close() error {
+	k()
+	return nil
+}
+
+// Admit decides, as for Xray connections, whether a user may start a session
+// from ip on an inbound outside Xray, and registers it; kill ends the session
+// when the user is cut off.
+func (g *Guard) Admit(email, ip, tag string, kill func()) (*Session, error) {
+	t, err := g.admit(email, ip, tag, nil)
+	if err != nil {
+		return nil, err
+	}
+	t.track(killer(kill))
+	return &Session{t: t}, nil
 }

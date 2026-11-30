@@ -4,7 +4,9 @@ import (
 	"context"
 	"encoding/json"
 	"errors"
+	"net"
 	"net/url"
+	"strconv"
 	"strings"
 
 	"github.com/jackc/pgx/v5"
@@ -20,6 +22,19 @@ type Subscription struct {
 	// Blocked explains why the user cannot connect, or is empty.
 	Blocked string
 	Links   []string
+	// Files are config files for apps that take files rather than links:
+	// WireGuard .conf and OpenVPN .ovpn.
+	Files []ConfigFile
+}
+
+// ConfigFile is one config file of a subscription.
+type ConfigFile struct {
+	Name    string `json:"name"`
+	Kind    string `json:"kind"` // wireguard or openvpn
+	Content string `json:"content"`
+	// Username and Password are what OpenVPN apps ask for.
+	Username string `json:"username,omitempty"`
+	Password string `json:"password,omitempty"`
 }
 
 // Placeholder is a link that cannot connect; client apps show its name, so it
@@ -95,7 +110,7 @@ func (s *Service) Subscription(ctx context.Context, token string) (*Subscription
 	}
 	rows.Close()
 
-	client := xrayconf.Client{ID: u.ID, UUID: u.VlessUUID, Password: u.TrojanPassword, SSKey: u.SSPassword}
+	client := xrayconf.Client{ID: u.ID, Username: u.Username, UUID: u.VlessUUID, Password: u.TrojanPassword, SSKey: u.SSPassword}
 	set, err := s.SubscriptionSettings(ctx)
 	if err != nil {
 		return nil, err
@@ -110,6 +125,12 @@ func (s *Service) Subscription(ctx context.Context, token string) (*Subscription
 			port := h.Port
 			if port == 0 {
 				port = x.in.Port
+			}
+			if x.in.Protocol == xrayconf.OpenVPN {
+				if f, err := s.openVPNFile(ctx, &x.in, u, h, port); err == nil {
+					sub.Files = append(sub.Files, f)
+				}
+				continue
 			}
 			spec, err := xrayconf.ClientSpec(&x.in, client, h.Address, port)
 			if err != nil {
@@ -133,6 +154,11 @@ func (s *Service) Subscription(ctx context.Context, token string) (*Subscription
 			}
 			if link, err := spec.ToLink(); err == nil {
 				sub.Links = append(sub.Links, link)
+			}
+			if w := spec.WireGuard; w != nil {
+				sub.Files = append(sub.Files, ConfigFile{Name: fileName(spec.Remark, len(sub.Files)) + ".conf", Kind: "wireguard",
+					Content: xrayconf.WireGuardConf(w.PrivateKey, strings.Join(w.LocalAddress, ", "), w.PeerPublicKey,
+						net.JoinHostPort(spec.Server, strconv.Itoa(spec.Port)), w.MTU, x.in.ClientDNS())})
 			}
 		}
 	}
@@ -202,4 +228,25 @@ func applyHost(s *outbound.Spec, h *Host) {
 			}
 		}
 	}
+}
+
+// fileName makes a config's name safe as a file name.
+func fileName(remark string, n int) string {
+	var b strings.Builder
+	for _, r := range remark {
+		switch {
+		case r >= 'a' && r <= 'z', r >= 'A' && r <= 'Z', r >= '0' && r <= '9', r == '-', r == '_':
+			b.WriteRune(r)
+		case r == ' ' || r == '.':
+			b.WriteRune('-')
+		}
+	}
+	name := strings.Trim(b.String(), "-")
+	if len(name) > 40 {
+		name = name[:40]
+	}
+	if name == "" {
+		name = "config-" + strconv.Itoa(n+1)
+	}
+	return name
 }

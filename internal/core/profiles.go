@@ -141,34 +141,71 @@ func (in *ProfileInput) validate() ([]xrayconf.Inbound, json.RawMessage, error) 
 		}
 	}
 	if managed == 0 {
-		return nil, nil, errInvalid("config", "no_user_inbounds", "the config needs at least one VLESS, VMess, Trojan, Shadowsocks or Hysteria inbound")
+		return nil, nil, errInvalid("config", "no_user_inbounds", "the config needs at least one VLESS, VMess, Trojan, Shadowsocks, Hysteria, WireGuard or OpenVPN inbound")
 	}
 	return inbounds, stripped, nil
 }
 
 // syncInbounds makes the inbound rows match a profile's config, keeping the
 // ids of inbounds whose tag stays, so groups, hosts and nodes keep them.
+//
+// A new inbound goes to the profile's nodes that run all of its inbounds;
+// nodes that run a chosen few keep their choice.
 func syncInbounds(ctx context.Context, tx pgx.Tx, profileID int64, inbounds []xrayconf.Inbound) error {
 	var tags []string
 	for _, in := range inbounds {
-		if !in.Managed() {
-			continue
-		}
-		tags = append(tags, in.Tag)
-		if _, err := tx.Exec(ctx, `INSERT INTO inbounds (profile_id, tag, protocol, port, network, security, flow, ss_method, raw)
-			VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9)
-			ON CONFLICT (profile_id, tag) DO UPDATE SET protocol = EXCLUDED.protocol, port = EXCLUDED.port,
-			network = EXCLUDED.network, security = EXCLUDED.security, flow = EXCLUDED.flow, ss_method = EXCLUDED.ss_method,
-			raw = EXCLUDED.raw`,
-			profileID, in.Tag, in.Protocol, in.Port, in.Network, in.Security, in.Flow, in.SSMethod, in.Raw); err != nil {
-			return err
+		if in.Managed() {
+			tags = append(tags, in.Tag)
 		}
 	}
 	if tags == nil {
 		tags = []string{}
 	}
-	_, err := tx.Exec(ctx, "DELETE FROM inbounds WHERE profile_id = $1 AND NOT (tag = ANY($2))", profileID, tags)
-	return err
+	if _, err := tx.Exec(ctx, "DELETE FROM inbounds WHERE profile_id = $1 AND NOT (tag = ANY($2))", profileID, tags); err != nil {
+		return err
+	}
+	var allNodes []int64
+	rows, err := tx.Query(ctx, `SELECT n.id FROM nodes n WHERE n.profile_id = $1
+		AND (SELECT count(*) FROM node_inbounds ni JOIN inbounds i ON i.id = ni.inbound_id WHERE ni.node_id = n.id AND i.profile_id = $1)
+		  = (SELECT count(*) FROM inbounds WHERE profile_id = $1)`, profileID)
+	if err != nil {
+		return err
+	}
+	for rows.Next() {
+		var id int64
+		if err := rows.Scan(&id); err != nil {
+			rows.Close()
+			return err
+		}
+		allNodes = append(allNodes, id)
+	}
+	rows.Close()
+	if err := rows.Err(); err != nil {
+		return err
+	}
+	for _, in := range inbounds {
+		if !in.Managed() {
+			continue
+		}
+		var id int64
+		var inserted bool
+		if err := tx.QueryRow(ctx, `INSERT INTO inbounds (profile_id, tag, protocol, port, network, security, flow, ss_method, raw)
+			VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9)
+			ON CONFLICT (profile_id, tag) DO UPDATE SET protocol = EXCLUDED.protocol, port = EXCLUDED.port,
+			network = EXCLUDED.network, security = EXCLUDED.security, flow = EXCLUDED.flow, ss_method = EXCLUDED.ss_method,
+			raw = EXCLUDED.raw
+			RETURNING id, xmax = 0`,
+			profileID, in.Tag, in.Protocol, in.Port, in.Network, in.Security, in.Flow, in.SSMethod, in.Raw).Scan(&id, &inserted); err != nil {
+			return err
+		}
+		if inserted && len(allNodes) > 0 {
+			if _, err := tx.Exec(ctx, "INSERT INTO node_inbounds (node_id, inbound_id) SELECT unnest($1::bigint[]), $2 ON CONFLICT DO NOTHING",
+				allNodes, id); err != nil {
+				return err
+			}
+		}
+	}
+	return nil
 }
 
 // CreateProfile adds a profile from an Xray config. Client lists in the

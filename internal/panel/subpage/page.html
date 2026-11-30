@@ -34,6 +34,7 @@ body {
 .chart-foot { display: flex; justify-content: space-between; align-items: center; font-size: 12px; color: var(--muted); margin-top: 6px; }
 .legend i { display: inline-block; width: 9px; height: 9px; border-radius: 3px; margin-inline: 6px 4px; vertical-align: middle; }
 .legend .ld { background: var(--accent); } .legend .lu { background: #2dd4bf; }
+.logo { width: 34px; height: 34px; border-radius: 10px; object-fit: contain; background: rgba(255,255,255,.06); }
 .wrap { max-width: 560px; margin: 0 auto; padding: 28px 16px 48px; }
 .card { background: var(--surface); border: 1px solid var(--border); border-radius: 20px; padding: 20px; margin-bottom: 14px; backdrop-filter: blur(14px); -webkit-backdrop-filter: blur(14px); }
 .hero { background: linear-gradient(135deg, rgba(193, 239, 51, .10), transparent 55%), var(--surface); border-color: rgba(193, 239, 51, .28); }
@@ -77,6 +78,14 @@ h2 { font-size: 16px; margin: 0 0 12px; font-weight: 800; }
 .app .acts { display: flex; gap: 6px; }
 .cfg { display: flex; align-items: center; gap: 10px; padding: 10px 0; border-bottom: 1px dashed var(--border); }
 .cfg:last-child { border-bottom: 0; }
+.file { border-bottom: 1px dashed var(--border); padding-bottom: 8px; }
+.file:last-child { border-bottom: 0; }
+.file .cfg { border-bottom: 0; }
+.hint { font-size: 13px; opacity: .75; margin: 0 0 6px; }
+.creds { display: flex; flex-wrap: wrap; gap: 8px; align-items: center; font-size: 13px; margin: 0 0 6px; }
+.creds code { unicode-bidi: plaintext; font-weight: 700; }
+.file details summary { cursor: pointer; font-size: 13px; opacity: .8; }
+.fileqr { width: 200px; height: 200px; background: #fff; padding: 8px; border-radius: 12px; display: block; margin: 8px auto; image-rendering: pixelated; }
 .proto { font-size: 11px; font-weight: 800; text-transform: uppercase; letter-spacing: .04em; color: var(--accent); border: 1px solid rgba(193,239,51,.3); border-radius: 6px; padding: 2px 6px; flex: none; }
 .cfg .name { flex: 1; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; font-size: 14px; font-weight: 600; unicode-bidi: plaintext; }
 .note p { margin: 0 0 6px; color: #cfd3cb; font-size: 14px; }
@@ -90,7 +99,7 @@ h2 { font-size: 16px; margin: 0 0 12px; font-weight: 800; }
 <body>
 <div class="wrap">
   <div class="top">
-    <div class="brand"><div class="mark"><svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.4" stroke-linecap="round" stroke-linejoin="round"><path d="M13 3 4 14h7l-1 7 9-11h-7l1-7z"/></svg></div>{{if .Title}}{{.Title}}{{else}}Asanspart{{end}}</div>
+    <div class="brand">{{if .Logo}}<img class="logo" src="{{.Logo}}" alt="">{{else}}<div class="mark"><svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.4" stroke-linecap="round" stroke-linejoin="round"><path d="M13 3 4 14h7l-1 7 9-11h-7l1-7z"/></svg></div>{{end}}{{if .Title}}{{.Title}}{{else if .BrandName}}{{.BrandName}}{{else}}Asanspart{{end}}</div>
     <span class="pill {{.StatusColor}}"><span class="dot"></span>{{.StatusLabel}}</span>
   </div>
 
@@ -155,6 +164,18 @@ h2 { font-size: 16px; margin: 0 0 12px; font-weight: 800; }
   <div class="card">
     <h2>{{index .T "configs"}}</h2>
     {{range .Items}}<div class="cfg"><span class="proto">{{.Proto}}</span><span class="name">{{.Name}}</span><button class="btn ghost sm" data-copy="{{.URL}}">{{index $.T "copyConfig"}}</button></div>{{end}}
+  </div>
+  {{end}}
+
+  {{if .FileItems}}
+  <div class="card">
+    <h2>{{index .T "files"}}</h2>
+    <p class="hint">{{index .T "filesHint"}}</p>
+    {{range .FileItems}}<div class="file">
+      <div class="cfg"><span class="proto">{{if eq .Kind "openvpn"}}OpenVPN{{else}}WireGuard{{end}}</span><span class="name">{{.Name}}</span><a class="btn ghost sm" href="{{.URL}}" download="{{.Name}}">{{index $.T "download"}}</a></div>
+      {{if .Username}}<div class="creds"><span>{{index $.T "user"}}: <code>{{.Username}}</code></span><button class="btn ghost sm" data-copy="{{.Username}}">{{index $.T "copyConfig"}}</button><span>{{index $.T "pass"}}: <code>{{.Password}}</code></span><button class="btn ghost sm" data-copy="{{.Password}}">{{index $.T "copyConfig"}}</button></div>{{end}}
+      {{if .QR}}<details><summary>{{index $.T "showQR"}}</summary><img class="fileqr" src="{{.QR}}" alt="QR"></details>{{end}}
+    </div>{{end}}
   </div>
   {{end}}
 

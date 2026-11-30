@@ -6,6 +6,7 @@ import (
 	"time"
 
 	"github.com/behzadtaghdisi/asanspart/internal/core"
+	"github.com/behzadtaghdisi/asanspart/internal/warp"
 	"github.com/behzadtaghdisi/asanspart/internal/xrayconf"
 	"github.com/behzadtaghdisi/asanspart/internal/xraytool"
 )
@@ -58,6 +59,26 @@ func (s *Server) assetRoutes() {
 			return nil, err
 		}
 		return s.svc.SaveLimitSettings(r.Context(), a, in)
+	}))
+	m.HandleFunc("POST /api/tools/wireguard-keys", s.authed(func(r *http.Request, a *core.Actor) (any, error) {
+		priv, pub, err := warp.NewKey()
+		if err != nil {
+			return nil, err
+		}
+		return map[string]string{"privateKey": priv, "publicKey": pub}, nil
+	}))
+	m.HandleFunc("POST /api/tools/wireguard-public-key", s.authed(func(r *http.Request, a *core.Actor) (any, error) {
+		var in struct {
+			PrivateKey string `json:"privateKey"`
+		}
+		if err := decode(r, &in); err != nil {
+			return nil, err
+		}
+		pub, err := xrayconf.WGPublicKey(in.PrivateKey)
+		if err != nil {
+			return nil, core.Invalid("privateKey", "invalid", err.Error())
+		}
+		return map[string]string{"publicKey": pub}, nil
 	}))
 	m.HandleFunc("GET /api/template-variables", s.authed(func(r *http.Request, a *core.Actor) (any, error) {
 		return core.TemplateVariables, nil

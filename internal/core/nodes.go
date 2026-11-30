@@ -48,18 +48,20 @@ type Node struct {
 	Stopped bool `json:"stopped"`
 	// Psiphon is the state of the node's Psiphon tunnels.
 	Psiphon []psiphon.Status `json:"psiphon,omitempty"`
+	// Cores is the state of the node's WireGuard and OpenVPN.
+	Cores *nodeapi.Cores `json:"cores,omitempty"`
 }
 
 const nodeSelect = `SELECT n.id, n.name, n.address, n.api_port, n.country, n.traffic_multiplier, n.enabled, n.profile_id,
 	array(SELECT ni.inbound_id FROM node_inbounds ni WHERE ni.node_id = n.id ORDER BY ni.inbound_id),
 	n.note, n.sort_order, n.connected, n.last_seen_at, n.last_error, n.xray_version, n.node_version,
-	n.traffic_up_bytes, n.traffic_down_bytes, n.online_users, n.created_at, n.system, n.identity IS NOT NULL, n.stopped, n.psiphon FROM nodes n`
+	n.traffic_up_bytes, n.traffic_down_bytes, n.online_users, n.created_at, n.system, n.identity IS NOT NULL, n.stopped, n.psiphon, n.cores FROM nodes n`
 
 func scanNode(row pgx.Row) (*Node, error) {
 	var n Node
 	err := row.Scan(&n.ID, &n.Name, &n.Address, &n.APIPort, &n.Country, &n.TrafficMultiplier, &n.Enabled, &n.ProfileID,
 		&n.InboundIDs, &n.Note, &n.SortOrder, &n.Connected, &n.LastSeenAt, &n.LastError, &n.XrayVersion, &n.NodeVersion,
-		&n.TrafficUpBytes, &n.TrafficDownBytes, &n.OnlineUsers, &n.CreatedAt, &n.System, &n.Managed, &n.Stopped, &n.Psiphon)
+		&n.TrafficUpBytes, &n.TrafficDownBytes, &n.OnlineUsers, &n.CreatedAt, &n.System, &n.Managed, &n.Stopped, &n.Psiphon, &n.Cores)
 	if n.InboundIDs == nil {
 		n.InboundIDs = []int64{}
 	}

@@ -10,6 +10,7 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"net/netip"
 	"strconv"
 	"strings"
 )
@@ -21,6 +22,9 @@ const (
 	Trojan      = "trojan"
 	Shadowsocks = "shadowsocks"
 	Hysteria    = "hysteria"
+	WireGuard   = "wireguard"
+	// OpenVPN runs as its own program on nodes, not in Xray.
+	OpenVPN = "openvpn"
 )
 
 // Inbound is one inbound of a profile.
@@ -37,6 +41,8 @@ type Inbound struct {
 	Flow string `json:"flow,omitempty"`
 	// SSMethod is the Shadowsocks cipher.
 	SSMethod string `json:"ssMethod,omitempty"`
+	// WGSubnet is the range WireGuard users get their tunnel addresses from.
+	WGSubnet string `json:"wgSubnet,omitempty"`
 	// Raw is the inbound object without its clients.
 	Raw json.RawMessage `json:"raw"`
 }
@@ -47,7 +53,7 @@ func (in *Inbound) Managed() bool { return Managed(in.Protocol) }
 // Managed reports whether the panel puts users on inbounds of a protocol.
 func Managed(protocol string) bool {
 	switch protocol {
-	case VLESS, VMess, Trojan, Shadowsocks, Hysteria:
+	case VLESS, VMess, Trojan, Shadowsocks, Hysteria, WireGuard, OpenVPN:
 		return true
 	}
 	return false
@@ -56,7 +62,9 @@ func Managed(protocol string) bool {
 // Client is a user as the node sees it. Email in Xray is the user ID, so
 // renaming a user changes nothing on the node.
 type Client struct {
-	ID       int64  `json:"id"`
+	ID int64 `json:"id"`
+	// Username is the login of protocols that use one (OpenVPN).
+	Username string `json:"username,omitempty"`
 	UUID     string `json:"uuid"`
 	Password string `json:"password"`
 	SSKey    string `json:"ssKey"`
@@ -218,6 +226,46 @@ func parseInbound(raw object) (Inbound, error) {
 	}
 	delete(settings, "clients")
 	delete(settings, "users")
+	if in.Protocol == OpenVPN {
+		var proto, subnet string
+		json.Unmarshal(settings["proto"], &proto)   //nolint:errcheck
+		json.Unmarshal(settings["subnet"], &subnet) //nolint:errcheck
+		if proto != "" && proto != "udp" && proto != "tcp" {
+			return in, fmt.Errorf("inbound %s: OpenVPN proto is udp or tcp", in.Tag)
+		}
+		if subnet != "" {
+			if p, err := netip.ParsePrefix(subnet); err != nil || !p.Addr().Is4() || p.Bits() > 29 {
+				return in, fmt.Errorf("inbound %s: OpenVPN subnet must be an IPv4 range such as 10.8.0.0/16", in.Tag)
+			}
+		}
+		in.Network, in.Security = "openvpn", "none"
+		in.Raw, _ = json.Marshal(raw)
+		return in, nil
+	}
+	if in.Protocol == WireGuard {
+		delete(settings, "peers")
+		var key string
+		json.Unmarshal(settings["secretKey"], &key) //nolint:errcheck
+		if _, err := wgPublic(key); err != nil {
+			return in, fmt.Errorf("inbound %s: WireGuard needs settings.secretKey, a base64 private key", in.Tag)
+		}
+		var hints struct {
+			Subnet string `json:"subnet"`
+		}
+		json.Unmarshal(raw[PanelKey], &hints) //nolint:errcheck
+		in.WGSubnet = hints.Subnet
+		if in.WGSubnet == "" {
+			in.WGSubnet = DefaultWGSubnet
+		}
+		if _, err := netip.ParsePrefix(in.WGSubnet); err != nil {
+			return in, fmt.Errorf("inbound %s: invalid WireGuard subnet %q", in.Tag, in.WGSubnet)
+		}
+		in.Network, in.Security = "wireguard", "none"
+		sb, _ := json.Marshal(settings)
+		raw["settings"] = sb
+		in.Raw, _ = json.Marshal(raw)
+		return in, nil
+	}
 
 	var stream struct {
 		Network  string `json:"network"`
@@ -334,6 +382,13 @@ func ClientJSON(in *Inbound, c Client) json.RawMessage {
 		m["password"] = c.Password
 	case Hysteria:
 		m["auth"] = c.Password
+	case OpenVPN:
+		return mustJSON(map[string]any{"username": c.Username, "password": c.Password})
+	case WireGuard:
+		// Xray's WireGuard peers take no email; the node maps the tunnel
+		// address back to the user.
+		_, pub := WGUserKeys(c)
+		return mustJSON(map[string]any{"publicKey": pub, "allowedIPs": []string{in.WGPeerAddr(c.ID).String() + "/32"}})
 	case Shadowsocks:
 		m["password"] = SSUserKey(in.SSMethod, c.SSKey)
 		if _, is2022 := ss2022KeyLen[in.SSMethod]; !is2022 {
@@ -358,6 +413,11 @@ func WithClients(in *Inbound, clients []json.RawMessage) (json.RawMessage, error
 	}
 	if clients == nil {
 		clients = []json.RawMessage{}
+	}
+	if in.Protocol == WireGuard {
+		settings["peers"], _ = json.Marshal(clients)
+		raw["settings"], _ = json.Marshal(settings)
+		return json.Marshal(raw)
 	}
 	settings["clients"], _ = json.Marshal(clients)
 	raw["settings"], _ = json.Marshal(settings)

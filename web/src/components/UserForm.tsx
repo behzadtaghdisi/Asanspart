@@ -14,7 +14,9 @@ import {
   Textarea,
   TextInput,
 } from '@mantine/core';
+import { useQuery } from '@tanstack/react-query';
 import { useState } from 'react';
+import { get } from '../lib/api';
 import { useCan, useMe } from '../lib/auth';
 import { fieldError } from '../lib/errors';
 import { GB, useI18n } from '../lib/i18n';
@@ -129,6 +131,8 @@ export function patchBody(v: UserFormValues, u: User) {
   return body;
 }
 
+const useTagList = () => useQuery({ queryKey: ['users', 'tags'], queryFn: () => get<string[]>('/users/tags'), staleTime: 30_000 });
+
 export function UserForm({
   user,
   batch,
@@ -152,6 +156,7 @@ export function UserForm({
   const plans = usePlans();
   const admins = useAdmins();
   const resetLabel = useResetLabels();
+  const tagList = useTagList();
   const [v, setV] = useState<UserFormValues>(() => initialValues(user));
   const set = <K extends keyof UserFormValues>(k: K, val: UserFormValues[K]) => setV((p) => ({ ...p, [k]: val }));
   const fe = (f: string) => fieldError(error, f, i);
@@ -301,6 +306,18 @@ export function UserForm({
           />
         )}
 
+        <TagsInput
+          label={`🏷️ ${t('برچسب (اختیاری)', 'Tags (optional)')}`}
+          description={t(
+            'برای دسته‌بندی؛ از برچسب‌های موجود انتخاب کن یا بنویس و Enter بزن',
+            'To group users; pick an existing tag or type one and press Enter',
+          )}
+          placeholder={t('مثلاً VIP، همکار، تهران', 'e.g. VIP, staff, Tehran')}
+          data={tagList.data ?? []}
+          value={v.tags}
+          onChange={(x) => set('tags', x)}
+          clearable
+        />
         <Accordion variant="separated" radius="md" multiple>
           <Accordion.Item value="limits">
             <Accordion.Control>{t('محدودیت‌ها و ریست', 'Limits and resets')}</Accordion.Control>
@@ -396,7 +413,6 @@ export function UserForm({
                   />
                 )}
                 <Textarea label={t('یادداشت', 'Note')} autosize minRows={2} value={v.note} onChange={(e) => set('note', e.currentTarget.value)} />
-                <TagsInput label={t('برچسب‌ها', 'Tags')} value={v.tags} onChange={(x) => set('tags', x)} />
                 <SimpleGrid cols={2}>
                   <TextInput
                     label={t('آیدی تلگرام', 'Telegram ID')}

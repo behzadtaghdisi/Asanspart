@@ -9,6 +9,7 @@ import (
 
 	"encoding/base64"
 	"fmt"
+	"mime"
 	"net/http"
 	"net/url"
 	"regexp"
@@ -161,7 +162,7 @@ func (s *Server) nodeAction(r *http.Request, a *core.Actor) (any, error) {
 	}
 	action := r.PathValue("action")
 	switch action {
-	case "sync", "restart-xray", "restart-service":
+	case "sync", "restart-xray", "restart-service", "openvpn-install", "openvpn-uninstall":
 	default:
 		return nil, &core.Error{Kind: core.KindNotFound, Code: "not_found", Message: "unknown action"}
 	}
@@ -272,6 +273,21 @@ func (s *Server) subscription(w http.ResponseWriter, r *http.Request, token stri
 		s.log.Error("subscription settings", "error", err)
 	}
 	u := sub.User
+	// ?file=N downloads one of the user's WireGuard or OpenVPN files.
+	if f := r.URL.Query().Get("file"); f != "" {
+		n, err := strconv.Atoi(f)
+		if err != nil || n < 0 || n >= len(sub.Files) || sub.Blocked != "" {
+			w.WriteHeader(http.StatusNotFound)
+			return
+		}
+		file := sub.Files[n]
+		h := w.Header()
+		h.Set("Content-Type", "application/octet-stream")
+		h.Set("Cache-Control", "no-store")
+		h.Set("Content-Disposition", mime.FormatMediaType("attachment", map[string]string{"filename": file.Name}))
+		w.Write([]byte(file.Content)) //nolint:errcheck
+		return
+	}
 	// The device limit counts the apps that fetch the link (browsers that
 	// open the page do not count).
 	wantsPage := set.Page && subpage.WantsPage(r)
@@ -293,6 +309,11 @@ func (s *Server) subscription(w http.ResponseWriter, r *http.Request, token stri
 	vars := s.svc.TemplateValues(u, s.subURL(r, token))
 	expand := func(t string) string { return core.ExpandTemplate(t, vars) }
 	title := expand(set.Title)
+	// A reseller's own brand names the subscription of its users.
+	brand, _ := s.svc.BrandingOf(r.Context(), u.OwnerID)
+	if brand.Reseller && brand.Name != "" {
+		title = brand.Name
+	}
 	if title == "" {
 		title = s.opt.SubTitle
 	}
@@ -316,7 +337,14 @@ func (s *Server) subscription(w http.ResponseWriter, r *http.Request, token stri
 				daily = append(daily, subpage.Day{Day: d.Day, UpBytes: d.UpBytes, DownBytes: d.DownBytes})
 			}
 		}
-		err := subpage.Render(w, subpage.Data{Daily: daily,
+		var files []subpage.File
+		if sub.Blocked == "" {
+			for i, f := range sub.Files {
+				files = append(files, subpage.File{Name: f.Name, Kind: f.Kind, URL: s.subURL(r, token) + "?file=" + strconv.Itoa(i),
+					Content: f.Content, Username: f.Username, Password: f.Password})
+			}
+		}
+		err := subpage.Render(w, subpage.Data{Daily: daily, BrandName: brand.Name, BrandLogo: brand.Logo, Files: files,
 			Lang: set.PageLang, Title: title, Username: u.Username, Status: string(u.Status), Blocked: sub.Blocked,
 			UsedBytes: u.TrafficUsedBytes, LimitBytes: u.TrafficLimitBytes, ExpireAt: u.ExpireAt, HoldDays: u.HoldDays,
 			Announce: set.Announce, Note: set.PageNote, SubURL: s.subURL(r, token), Links: pageLinks(sub, links),

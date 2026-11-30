@@ -36,7 +36,7 @@ func init() {
 		if err != nil {
 			return nil, err
 		}
-		return &Dispatcher{inner: inner.(routing.Dispatcher), g: g}, nil
+		return &Dispatcher{inner: inner.(routing.Dispatcher), g: g, ctx: ctx}, nil
 	}))
 }
 
@@ -73,7 +73,12 @@ func Install(cfg *core.Config, g *Guard) {
 type Dispatcher struct {
 	inner routing.Dispatcher
 	g     *Guard
+	ctx   context.Context
 }
+
+// Background returns a context Xray's components can run in, for
+// connections that come from outside Xray (the node's WireGuard server).
+func (d *Dispatcher) Background() context.Context { return core.ToBackgroundDetachedContext(d.ctx) }
 
 // Type implements common.HasType.
 func (*Dispatcher) Type() any { return routing.DispatcherType() }
@@ -156,6 +161,9 @@ var errQuota = ErrBlocked
 
 // pass counts n bytes of the ticket's user and waits for the speed limit.
 func pass(ctx context.Context, t *ticket, lim *rate.Limiter, n int) error {
+	if t.c.dead.Load() {
+		return ErrBlocked
+	}
 	if t.counted && t.u.add(int64(n)) {
 		go t.g.cutTraffic(t.email)
 		return errQuota

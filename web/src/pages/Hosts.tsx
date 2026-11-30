@@ -30,7 +30,10 @@ export default function Hosts() {
       <PageHeader
         icon={<IconWorldWww size={24} />}
         title={t('هاست‌ها', 'Hosts')}
-        subtitle={t('هر هاست یک خط در سابسکریپشن است؛ مثلاً با دامنه، CDN یا پورت دیگر', 'Each host is one line in the subscription, e.g. through a domain, a CDN or another port')}
+        subtitle={t(
+          'هر هاست یک خط در سابسکریپشن است؛ مثلاً با دامنه، CDN یا پورت دیگر',
+          'Each host is one line in the subscription, e.g. through a domain, a CDN or another port',
+        )}
         actions={
           manage && (
             <Button variant="gradient" leftSection={<IconPlus size={17} />} onClick={() => setEdit('new')}>
@@ -50,7 +53,10 @@ export default function Hosts() {
             w={280}
           />
           <Text size="xs" c="dimmed" style={{ flex: 1 }}>
-            {t('اینباندی که هاست نداشته باشد، برای هر نود با آدرس نود و پورت اینباند در سابسکریپشن می‌آید.', 'An inbound without hosts appears once per node, with the node address and the inbound port.')}
+            {t(
+              'اینباندی که هاست نداشته باشد، برای هر نود با آدرس نود و پورت اینباند در سابسکریپشن می‌آید.',
+              'An inbound without hosts appears once per node, with the node address and the inbound port.',
+            )}
           </Text>
         </Group>
         {!q.data ? (
@@ -128,7 +134,7 @@ function HostModal({ host, onClose }: { host?: Host; onClose: () => void }) {
   const { t } = i;
   const inbounds = useInbounds();
   const [v, setV] = useState({
-    inboundId: host ? String(host.inboundId) : null as string | null,
+    inboundId: host ? String(host.inboundId) : (null as string | null),
     remark: host?.remark ?? '',
     address: host?.address ?? '',
     port: host?.port ?? 0,
@@ -148,7 +154,14 @@ function HostModal({ host, onClose }: { host?: Host; onClose: () => void }) {
   });
   const fe = (f: string) => fieldError(save.error, f, i);
   const text = (k: 'address' | 'sni' | 'hostHeader' | 'path' | 'alpn', label: string, placeholder?: string) => (
-    <TextInput label={label} placeholder={placeholder} classNames={{ input: 'ltr' }} value={v[k]} onChange={(e) => setV({ ...v, [k]: e.currentTarget.value })} error={fe(k)} />
+    <TextInput
+      label={label}
+      placeholder={placeholder}
+      classNames={{ input: 'ltr' }}
+      value={v[k]}
+      onChange={(e) => setV({ ...v, [k]: e.currentTarget.value })}
+      error={fe(k)}
+    />
   );
   return (
     <Modal opened onClose={onClose} title={host ? t('ویرایش هاست', 'Edit host') : t('هاست جدید', 'New host')} size="lg">
@@ -168,9 +181,25 @@ function HostModal({ host, onClose }: { host?: Host; onClose: () => void }) {
               onChange={(x) => setV({ ...v, inboundId: x })}
               error={fe('inboundId')}
             />
-            <VarInput perLink label={t('نام در اپ کاربر', 'Remark in the app')} required value={v.remark} onChange={(x) => setV({ ...v, remark: x })} error={fe('remark')} placeholder="🇩🇪 CDN · {{DAYS_LEFT}}d" />
-            {text('address', t('آدرس', 'Address'), t('خالی = آدرس نود', 'empty = node address'))}
-            <NumberInput label={t('پورت', 'Port')} placeholder={t('پورت اینباند', 'inbound port')} min={0} max={65535} value={v.port || ''} onChange={(x) => setV({ ...v, port: Number(x) || 0 })} error={fe('port')} />
+            <VarInput
+              perLink
+              label={t('نام در اپ کاربر', 'Remark in the app')}
+              required
+              value={v.remark}
+              onChange={(x) => setV({ ...v, remark: x })}
+              error={fe('remark')}
+              placeholder="🇩🇪 CDN · {{DAYS_LEFT}}d"
+            />
+            {text('address', t('آدرس (برای تونل: IP سرور ایران)', 'Address (for a tunnel: the Iran server IP)'), t('خالی = آدرس نود', 'empty = node address'))}
+            <NumberInput
+              label={t('پورت', 'Port')}
+              placeholder={t('پورت اینباند', 'inbound port')}
+              min={0}
+              max={65535}
+              value={v.port || ''}
+              onChange={(x) => setV({ ...v, port: Number(x) || 0 })}
+              error={fe('port')}
+            />
             {text('sni', 'SNI')}
             {text('hostHeader', 'Host header')}
             {text('path', t('مسیر', 'Path'), '/ws')}
@@ -186,7 +215,11 @@ function HostModal({ host, onClose }: { host?: Host; onClose: () => void }) {
           </SimpleGrid>
           <Group>
             <Switch label={t('فعال', 'Enabled')} checked={v.enabled} onChange={(e) => setV({ ...v, enabled: e.currentTarget.checked })} />
-            <Switch label={t('گواهی نامعتبر مجاز (allowInsecure)', 'Allow insecure TLS')} checked={v.allowInsecure} onChange={(e) => setV({ ...v, allowInsecure: e.currentTarget.checked })} />
+            <Switch
+              label={t('گواهی نامعتبر مجاز (allowInsecure)', 'Allow insecure TLS')}
+              checked={v.allowInsecure}
+              onChange={(e) => setV({ ...v, allowInsecure: e.currentTarget.checked })}
+            />
           </Group>
           <Group justify="flex-end">
             <Button variant="default" onClick={onClose}>

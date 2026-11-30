@@ -1,6 +1,7 @@
 package core
 
 import (
+	"github.com/behzadtaghdisi/asanspart/internal/policy"
 	"testing"
 	"time"
 )
@@ -67,5 +68,59 @@ func TestBulkUsers(t *testing.T) {
 	}
 	if r := run(BulkAction{Action: "delete"}); r.Done != 4 {
 		t.Fatalf("delete %+v", r)
+	}
+}
+
+func TestSearchByLinkAndTags(t *testing.T) {
+	e := setup(t)
+	u, err := e.s.CreateUser(e.ctx, e.owner, UserInput{Username: "linkuser", Tags: []string{"vip", "tehran"}})
+	if err != nil {
+		t.Fatal(err)
+	}
+	e.s.CreateUser(e.ctx, e.owner, UserInput{Username: "other", Tags: []string{"tehran"}}) //nolint:errcheck
+	for _, q := range []string{
+		"https://sub.example.com:2096/sub/" + u.SubToken,
+		"https://sub.example.com/" + u.SubToken + "?x=1",
+		"vless://" + u.VlessUUID + "@1.2.3.4:443?type=tcp#a",
+		"trojan://" + u.TrojanPassword + "@1.2.3.4:443#b",
+		"vip",
+	} {
+		list, total, err := e.s.ListUsers(e.ctx, e.owner, UserFilter{Search: q})
+		if err != nil || total != 1 || list[0].ID != u.ID {
+			t.Fatalf("search %q found %d %v", q, total, err)
+		}
+	}
+	if _, total, _ := e.s.ListUsers(e.ctx, e.owner, UserFilter{Tag: "tehran"}); total != 2 {
+		t.Fatalf("tag filter %d", total)
+	}
+	tags, err := e.s.UserTags(e.ctx, e.owner)
+	if err != nil || len(tags) != 2 || tags[0] != "tehran" {
+		t.Fatalf("tags %v %v", tags, err)
+	}
+}
+
+func TestBranding(t *testing.T) {
+	e := setup(t)
+	logo := "data:image/png;base64,iVBORw0KGgo="
+	if _, err := e.s.SetBranding(e.ctx, e.owner, "Main VPN", ""); err != nil {
+		t.Fatal(err)
+	}
+	five := 5
+	r := e.reseller(e.owner, "shop", nil, policy.Limits{MaxSubAccounts: &five})
+	b, err := e.s.SetBranding(e.ctx, r, "", logo)
+	if err != nil || b.Logo != logo || b.Name != "Main VPN" || !b.Own || !b.Reseller {
+		t.Fatalf("reseller branding %+v %v", b, err)
+	}
+	sub := e.reseller(r, "shop-sub", nil, policy.Limits{})
+	if b, _ := e.s.BrandingOf(e.ctx, sub.ID); b.Logo != logo || b.Own || !b.Reseller {
+		t.Fatalf("a sub-account does not inherit: %+v", b)
+	}
+	if b, _ := e.s.BrandingOf(e.ctx, e.owner.ID); b.Name != "Main VPN" || b.Reseller {
+		t.Fatalf("owner %+v", b)
+	}
+	for _, bad := range []string{"https://x/logo.png", "data:image/svg+xml;base64,PHNjcmlwdD4=", "data:text/html;base64,AAAA"} {
+		if _, err := e.s.SetBranding(e.ctx, r, "", bad); err == nil {
+			t.Fatalf("accepted logo %q", bad)
+		}
 	}
 }

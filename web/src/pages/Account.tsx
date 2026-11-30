@@ -1,12 +1,29 @@
 import {
-  Alert, Badge, Button, Card, Code, Group, Modal, PasswordInput, PinInput, ScrollArea, SimpleGrid, Stack, Table, TagsInput, Text, TextInput, Tooltip,
+  Alert,
+  Badge,
+  Button,
+  Card,
+  Code,
+  FileInput,
+  Group,
+  Modal,
+  PasswordInput,
+  PinInput,
+  ScrollArea,
+  SimpleGrid,
+  Stack,
+  Table,
+  TagsInput,
+  Text,
+  TextInput,
+  Tooltip,
 } from '@mantine/core';
 import { modals } from '@mantine/modals';
 import { IconDeviceDesktop, IconKey, IconPlus, IconSettings, IconShieldCheck, IconTrash } from '@tabler/icons-react';
 import { useQuery } from '@tanstack/react-query';
 import { useState } from 'react';
 import { CopyField, PageHeader, QR } from '../components/ui';
-import { del, get, post } from '../lib/api';
+import { del, get, post, put } from '../lib/api';
 import { useCan, useMe } from '../lib/auth';
 import { fieldError } from '../lib/errors';
 import { useI18n } from '../lib/i18n';
@@ -18,12 +35,17 @@ export default function Account() {
   const can = useCan();
   return (
     <>
-      <PageHeader icon={<IconSettings size={24} />} title={t('حساب و امنیت', 'Account and security')} subtitle={t('رمز، ورود دومرحله‌ای، نشست‌ها و توکن‌های API', 'Password, two-step sign-in, sessions and API tokens')} />
+      <PageHeader
+        icon={<IconSettings size={24} />}
+        title={t('حساب و امنیت', 'Account and security')}
+        subtitle={t('رمز، ورود دومرحله‌ای، نشست‌ها و توکن‌های API', 'Password, two-step sign-in, sessions and API tokens')}
+      />
       <SimpleGrid cols={{ base: 1, lg: 2 }} spacing="md">
         <PasswordCard />
         <TwoFactorCard />
       </SimpleGrid>
       <Stack mt="md" gap="md">
+        <BrandingCard />
         <SessionsCard />
         {can('api.tokens') && <TokensCard />}
       </Stack>
@@ -55,7 +77,14 @@ function PasswordCard() {
         }}
       >
         <Stack>
-          <PasswordInput label={t('رمز فعلی', 'Current password')} value={cur} onChange={(e) => setCur(e.currentTarget.value)} autoComplete="current-password" required error={fieldError(save.error, 'currentPassword', i)} />
+          <PasswordInput
+            label={t('رمز فعلی', 'Current password')}
+            value={cur}
+            onChange={(e) => setCur(e.currentTarget.value)}
+            autoComplete="current-password"
+            required
+            error={fieldError(save.error, 'currentPassword', i)}
+          />
           <PasswordInput
             label={t('رمز جدید', 'New password')}
             description={t('حداقل ۱۰ نویسه', 'At least 10 characters')}
@@ -93,7 +122,10 @@ function TwoFactorCard() {
       setCodes(r.recoveryCodes);
     },
   });
-  const disable = useAction((password: string) => post('/account/2fa/disable', { password }), { success: t('خاموش شد', 'Turned off'), onDone: () => setPw(null) });
+  const disable = useAction((password: string) => post('/account/2fa/disable', { password }), {
+    success: t('خاموش شد', 'Turned off'),
+    onDone: () => setPw(null),
+  });
   const newCodes = useAction((password: string) => post<{ recoveryCodes: string[] }>('/account/2fa/recovery-codes', { password }), {
     onDone: (r) => {
       setPw(null);
@@ -110,7 +142,10 @@ function TwoFactorCard() {
         </Badge>
       </Group>
       <Text size="sm" c="dimmed" mb="md">
-        {t('با Google Authenticator، Authy یا هر برنامه‌ی TOTP، ورود به پنل یک کد ۶ رقمی هم می‌خواهد.', 'With Google Authenticator, Authy or any TOTP app, signing in also needs a 6-digit code.')}
+        {t(
+          'با Google Authenticator، Authy یا هر برنامه‌ی TOTP، ورود به پنل یک کد ۶ رقمی هم می‌خواهد.',
+          'With Google Authenticator, Authy or any TOTP app, signing in also needs a 6-digit code.',
+        )}
       </Text>
       {me.account.totpEnabled ? (
         <Group>
@@ -149,7 +184,10 @@ function TwoFactorCard() {
       <Modal opened={!!codes} onClose={() => setCodes(null)} title={t('کدهای بازیابی', 'Recovery codes')}>
         <Stack>
           <Alert color="orange" variant="light">
-            {t('این کدها را جای امنی نگه دار. اگر گوشی‌ات در دسترس نبود، با هر کدام یک بار می‌شود وارد شد. دوباره نمایش داده نمی‌شوند.', 'Keep these somewhere safe. Each signs you in once if your phone is not available. They are not shown again.')}
+            {t(
+              'این کدها را جای امنی نگه دار. اگر گوشی‌ات در دسترس نبود، با هر کدام یک بار می‌شود وارد شد. دوباره نمایش داده نمی‌شوند.',
+              'Keep these somewhere safe. Each signs you in once if your phone is not available. They are not shown again.',
+            )}
           </Alert>
           <Code block className="ltr" style={{ columns: 2, fontSize: 14, lineHeight: 1.9 }}>
             {codes?.join('\n')}
@@ -158,7 +196,11 @@ function TwoFactorCard() {
         </Stack>
       </Modal>
 
-      <Modal opened={!!pw} onClose={() => setPw(null)} title={pw?.mode === 'disable' ? t('خاموش کردن ورود دومرحله‌ای', 'Turn off two-step sign-in') : t('کدهای بازیابی جدید', 'New recovery codes')}>
+      <Modal
+        opened={!!pw}
+        onClose={() => setPw(null)}
+        title={pw?.mode === 'disable' ? t('خاموش کردن ورود دومرحله‌ای', 'Turn off two-step sign-in') : t('کدهای بازیابی جدید', 'New recovery codes')}
+      >
         {pw && (
           <form
             onSubmit={(e) => {
@@ -167,8 +209,19 @@ function TwoFactorCard() {
             }}
           >
             <Stack>
-              <PasswordInput label={t('رمز فعلی', 'Current password')} value={pw.value} onChange={(e) => setPw({ ...pw, value: e.currentTarget.value })} required data-autofocus />
-              <Button type="submit" color={pw.mode === 'disable' ? 'red' : undefined} variant={pw.mode === 'disable' ? 'filled' : 'gradient'} loading={disable.isPending || newCodes.isPending}>
+              <PasswordInput
+                label={t('رمز فعلی', 'Current password')}
+                value={pw.value}
+                onChange={(e) => setPw({ ...pw, value: e.currentTarget.value })}
+                required
+                data-autofocus
+              />
+              <Button
+                type="submit"
+                color={pw.mode === 'disable' ? 'red' : undefined}
+                variant={pw.mode === 'disable' ? 'filled' : 'gradient'}
+                loading={disable.isPending || newCodes.isPending}
+              >
                 {t('تأیید', 'Confirm')}
               </Button>
             </Stack>
@@ -181,9 +234,28 @@ function TwoFactorCard() {
 
 function deviceName(ua: string) {
   if (!ua) return '';
-  const browser =
-    /Edg\//.test(ua) ? 'Edge' : /OPR\//.test(ua) ? 'Opera' : /Firefox\//.test(ua) ? 'Firefox' : /Chrome\//.test(ua) ? 'Chrome' : /Safari\//.test(ua) ? 'Safari' : ua.split(/[ /]/)[0];
-  const os = /Android/.test(ua) ? 'Android' : /iPhone|iPad/.test(ua) ? 'iOS' : /Windows/.test(ua) ? 'Windows' : /Mac OS X/.test(ua) ? 'macOS' : /Linux/.test(ua) ? 'Linux' : '';
+  const browser = /Edg\//.test(ua)
+    ? 'Edge'
+    : /OPR\//.test(ua)
+      ? 'Opera'
+      : /Firefox\//.test(ua)
+        ? 'Firefox'
+        : /Chrome\//.test(ua)
+          ? 'Chrome'
+          : /Safari\//.test(ua)
+            ? 'Safari'
+            : ua.split(/[ /]/)[0];
+  const os = /Android/.test(ua)
+    ? 'Android'
+    : /iPhone|iPad/.test(ua)
+      ? 'iOS'
+      : /Windows/.test(ua)
+        ? 'Windows'
+        : /Mac OS X/.test(ua)
+          ? 'macOS'
+          : /Linux/.test(ua)
+            ? 'Linux'
+            : '';
   return os ? `${browser} · ${os}` : browser;
 }
 
@@ -192,7 +264,10 @@ function SessionsCard() {
   const { t } = i;
   const q = useQuery({ queryKey: ['sessions'], queryFn: async () => (await get<Session[] | null>('/account/sessions')) ?? [] });
   const revoke = useAction((id: number) => del(`/account/sessions/${id}`), { invalidate: ['sessions'] });
-  const others = useAction(() => post('/account/sessions/revoke-others'), { invalidate: ['sessions'], success: t('بقیه‌ی نشست‌ها بسته شدند', 'Other sessions ended') });
+  const others = useAction(() => post('/account/sessions/revoke-others'), {
+    invalidate: ['sessions'],
+    success: t('بقیه‌ی نشست‌ها بسته شدند', 'Other sessions ended'),
+  });
   return (
     <Card>
       <Group justify="space-between" mb="sm">
@@ -202,33 +277,33 @@ function SessionsCard() {
         </Button>
       </Group>
       <ScrollArea.Autosize mah={380} type="auto">
-      <Stack gap={0}>
-        {(q.data ?? []).map((s) => (
-          <Group key={s.id} justify="space-between" py="sm" wrap="nowrap" style={{ borderBottom: '1px solid var(--asp-border)' }}>
-            <Group gap="sm" wrap="nowrap" style={{ minWidth: 0 }}>
-              <IconDeviceDesktop size={20} color="var(--mantine-color-dimmed)" />
-              <div style={{ minWidth: 0 }}>
-                <Tooltip label={s.userAgent} disabled={!s.userAgent} multiline maw={420}>
-                  <Text size="sm" fw={600} truncate maw={520}>
-                    {deviceName(s.userAgent) || t('ناشناس', 'Unknown')}
+        <Stack gap={0}>
+          {(q.data ?? []).map((s) => (
+            <Group key={s.id} justify="space-between" py="sm" wrap="nowrap" style={{ borderBottom: '1px solid var(--asp-border)' }}>
+              <Group gap="sm" wrap="nowrap" style={{ minWidth: 0 }}>
+                <IconDeviceDesktop size={20} color="var(--mantine-color-dimmed)" />
+                <div style={{ minWidth: 0 }}>
+                  <Tooltip label={s.userAgent} disabled={!s.userAgent} multiline maw={420}>
+                    <Text size="sm" fw={600} truncate maw={520}>
+                      {deviceName(s.userAgent) || t('ناشناس', 'Unknown')}
+                    </Text>
+                  </Tooltip>
+                  <Text size="xs" c="dimmed">
+                    <span className="mono">{s.ip}</span> · {t('آخرین فعالیت ', 'last active ')}
+                    {i.ago(s.lastSeenAt)}
                   </Text>
-                </Tooltip>
-                <Text size="xs" c="dimmed">
-                  <span className="mono">{s.ip}</span> · {t('آخرین فعالیت ', 'last active ')}
-                  {i.ago(s.lastSeenAt)}
-                </Text>
-              </div>
+                </div>
+              </Group>
+              {s.current ? (
+                <Badge color="teal">{t('همین دستگاه', 'This device')}</Badge>
+              ) : (
+                <Button size="compact-sm" variant="subtle" color="red" onClick={() => revoke.mutate(s.id)}>
+                  {t('بستن', 'End')}
+                </Button>
+              )}
             </Group>
-            {s.current ? (
-              <Badge color="teal">{t('همین دستگاه', 'This device')}</Badge>
-            ) : (
-              <Button size="compact-sm" variant="subtle" color="red" onClick={() => revoke.mutate(s.id)}>
-                {t('بستن', 'End')}
-              </Button>
-            )}
-          </Group>
-        ))}
-      </Stack>
+          ))}
+        </Stack>
       </ScrollArea.Autosize>
     </Card>
   );
@@ -331,9 +406,29 @@ function TokensCard() {
       )}
       <Modal opened={create} onClose={() => setCreate(false)} title={t('توکن جدید', 'New token')}>
         <Stack>
-          <TextInput label={t('نام', 'Name')} placeholder={t('مثلاً ربات فروش', 'e.g. sales bot')} value={name} onChange={(e) => setName(e.currentTarget.value)} required data-autofocus error={fieldError(add.error, 'name', i)} />
-          <TagsInput label={t('IPهای مجاز', 'Allowed IPs')} description={t('خالی = همه', 'empty = any')} value={ips} onChange={setIps} classNames={{ input: 'ltr' }} error={fieldError(add.error, 'allowedIps', i)} />
-          <TextInput label={t('اعتبار (روز)', 'Valid for (days)')} description={t('خالی = بدون انقضا', 'empty = no expiry')} value={days} onChange={(e) => setDays(e.currentTarget.value.replace(/\D/g, ''))} />
+          <TextInput
+            label={t('نام', 'Name')}
+            placeholder={t('مثلاً ربات فروش', 'e.g. sales bot')}
+            value={name}
+            onChange={(e) => setName(e.currentTarget.value)}
+            required
+            data-autofocus
+            error={fieldError(add.error, 'name', i)}
+          />
+          <TagsInput
+            label={t('IPهای مجاز', 'Allowed IPs')}
+            description={t('خالی = همه', 'empty = any')}
+            value={ips}
+            onChange={setIps}
+            classNames={{ input: 'ltr' }}
+            error={fieldError(add.error, 'allowedIps', i)}
+          />
+          <TextInput
+            label={t('اعتبار (روز)', 'Valid for (days)')}
+            description={t('خالی = بدون انقضا', 'empty = no expiry')}
+            value={days}
+            onChange={(e) => setDays(e.currentTarget.value.replace(/\D/g, ''))}
+          />
           <Text size="xs" c="dimmed">
             {t('توکن همان دسترسی‌های حساب تو را دارد.', 'The token has the same permissions as your account.')}
           </Text>
@@ -350,6 +445,80 @@ function TokensCard() {
           <CopyField label={t('توکن', 'Token')} value={secret ?? ''} />
         </Stack>
       </Modal>
+    </Card>
+  );
+}
+
+/** Each account may show its own name and logo, to itself, its sub-accounts and its users. */
+function BrandingCard() {
+  const i = useI18n();
+  const { t } = i;
+  const me = useMe().data!;
+  const b = me.branding;
+  const [name, setName] = useState(b?.own ? (b.name ?? '') : '');
+  const [logo, setLogo] = useState(b?.own ? (b.logo ?? '') : '');
+  const [err, setErr] = useState('');
+  const save = useAction(() => put('/account/branding', { name, logo }), { invalidate: ['me'], success: t('ذخیره شد', 'Saved') });
+  const pick = (f: File | null) => {
+    setErr('');
+    if (!f) return;
+    if (f.size > 300 * 1024) {
+      setErr(t('حداکثر ۳۰۰ کیلوبایت', 'At most 300 KB'));
+      return;
+    }
+    const r = new FileReader();
+    r.onload = () => setLogo(String(r.result));
+    r.readAsDataURL(f);
+  };
+  return (
+    <Card>
+      <Group justify="space-between" align="flex-start" wrap="wrap" gap="md">
+        <div style={{ maxWidth: 420 }}>
+          <Text fw={700}>🎨 {t('لوگو و نام برند', 'Logo and brand name')}</Text>
+          <Text size="xs" c="dimmed" mt={4}>
+            {me.account.isOwner
+              ? t('لوگو و نام پنل؛ نماینده‌ها می‌توانند برای خودشان عوضش کنند.', 'The panel’s logo and name; resellers may change theirs.')
+              : t(
+                  'در پنل خودت، زیرنماینده‌هایت و صفحه‌ی اشتراک کاربرانت نشان داده می‌شود، و نام برند اسم اشتراک در برنامه‌های کاربرانت می‌شود.',
+                  'Shown in your panel, your sub-accounts and your users’ subscription page; the brand name also names the subscription in your users’ apps.',
+                )}
+          </Text>
+        </div>
+        <Group gap="sm" wrap="nowrap">
+          {logo ? (
+            <img src={logo} alt="" className="brand-logo" style={{ width: 56, height: 56 }} />
+          ) : (
+            <div className="brand-mark" style={{ width: 56, height: 56 }} />
+          )}
+          <Text fw={800}>{name || b?.name || 'Asanspart'}</Text>
+        </Group>
+      </Group>
+      <SimpleGrid cols={{ base: 1, sm: 2 }} mt="md">
+        <TextInput label={t('نام برند', 'Brand name')} placeholder="Asanspart" value={name} onChange={(e) => setName(e.currentTarget.value)} maxLength={40} />
+        <FileInput
+          label={t('لوگو (PNG، JPG، WebP، SVG — حداکثر ۳۰۰KB)', 'Logo (PNG, JPG, WebP, SVG — max 300 KB)')}
+          accept="image/png,image/jpeg,image/webp,image/svg+xml,image/gif"
+          onChange={pick}
+          clearable
+          error={err || undefined}
+          placeholder={t('انتخاب فایل', 'Choose a file')}
+        />
+      </SimpleGrid>
+      <Group justify="flex-end" mt="md">
+        <Button
+          variant="subtle"
+          color="gray"
+          onClick={() => {
+            setName('');
+            setLogo('');
+          }}
+        >
+          {t('برگشت به پیش‌فرض', 'Back to default')}
+        </Button>
+        <Button variant="gradient" loading={save.isPending} onClick={() => save.mutate(undefined)}>
+          {t('ذخیره', 'Save')}
+        </Button>
+      </Group>
     </Card>
   );
 }

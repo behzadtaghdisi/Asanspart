@@ -127,6 +127,13 @@ func (c *Client) Restart(ctx context.Context, what string) error {
 	return c.do(ctx, http.MethodPost, "/v1/restart", nodeapi.RestartRequest{What: what}, &out)
 }
 
+// Core installs ("install") or removes ("uninstall") an optional core such
+// as "openvpn" on the node. It runs in the background on the node.
+func (c *Client) Core(ctx context.Context, name, action string) error {
+	var out map[string]any
+	return c.do(ctx, http.MethodPost, "/v1/cores/"+name+"/"+action, map[string]string{}, &out)
+}
+
 // Probe tests an outbound or a Psiphon tunnel from the node.
 func (c *Client) Probe(ctx context.Context, req nodeapi.ProbeRequest) (*probe.Result, error) {
 	var res probe.Result

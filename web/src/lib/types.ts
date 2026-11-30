@@ -63,6 +63,15 @@ export interface Me {
   subPath: string;
   subBase?: string;
   version: string;
+  branding?: Branding;
+}
+
+export interface Branding {
+  name?: string;
+  logo?: string;
+  from?: number;
+  own: boolean;
+  reseller?: boolean;
 }
 
 export interface User {
@@ -199,6 +208,12 @@ export interface Node {
   managed: boolean;
   stopped: boolean;
   psiphon?: PsiphonStatus[];
+  cores?: NodeCores;
+}
+
+export interface NodeCores {
+  wireguard: { builtIn: boolean; running?: string[] };
+  openvpn: { installed: boolean; installing?: boolean; removing?: boolean; version?: string; running?: string[]; error?: string };
 }
 
 export interface Host {

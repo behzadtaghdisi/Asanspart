@@ -61,6 +61,26 @@ type Data struct {
 	WebPageURL string
 	// Daily is the user's traffic per day, oldest first, for the chart.
 	Daily []Day
+	// BrandName and BrandLogo (a data: URL) are the user's reseller's brand.
+	BrandName string
+	BrandLogo string
+	// Files are WireGuard and OpenVPN config files to download.
+	Files []File
+}
+
+// File is a config file the page offers for download.
+type File struct {
+	Name     string
+	Kind     string // wireguard or openvpn
+	URL      string // where it downloads from
+	Content  string // shown as a QR code for WireGuard apps
+	Username string // OpenVPN sign-in
+	Password string
+}
+
+type fileItem struct {
+	File
+	QR template.URL
 }
 
 // Day is one day of a user's traffic.
@@ -101,10 +121,12 @@ type view struct {
 	Left        string
 	QR          template.URL
 	Items       []link
+	FileItems   []fileItem
 	Platforms   []platform
 	NoteLines   []string
 	Nonce       string
 	Chart       template.HTML
+	Logo        template.URL
 	ChartTotal  string
 	ChartFrom   string
 	ChartTo     string
@@ -117,7 +139,9 @@ var texts = map[string]map[string]string{
 		"add": "افزودن", "download": "دانلود", "scan": "با برنامه اسکن کنید", "support": "پشتیبانی", "site": "وب‌سایت",
 		"hold": "مدت از اولین اتصال شروع می‌شود", "days": "روز", "left": "مانده", "ended": "تمام شده",
 		"active": "فعال", "on_hold": "در انتظار اولین اتصال", "limited": "حجم تمام شده", "expired": "منقضی شده", "disabled": "غیرفعال",
-		"link": "لینک اشتراک", "copyConfig": "کپی", "chart": "مصرف روزانه", "total": "مجموع", "down": "دانلود", "up": "آپلود",
+		"files": "فایل‌های VPN", "user": "نام کاربری", "pass": "رمز", "showQR": "نمایش QR",
+		"filesHint": "فایل را دانلود کن و در برنامه‌ی WireGuard یا OpenVPN Connect وارد کن.",
+		"link":      "لینک اشتراک", "copyConfig": "کپی", "chart": "مصرف روزانه", "total": "مجموع", "down": "دانلود", "up": "آپلود",
 	},
 	"en": {
 		"usage": "Usage", "of": "of", "unlimited": "unlimited", "expiry": "Expires", "never": "No expiry",
@@ -125,7 +149,9 @@ var texts = map[string]map[string]string{
 		"add": "Add", "download": "Download", "scan": "Scan with your app", "support": "Support", "site": "Website",
 		"hold": "The time starts at your first connection", "days": "days", "left": "left", "ended": "ended",
 		"active": "Active", "on_hold": "Waiting for first use", "limited": "Traffic used up", "expired": "Expired", "disabled": "Disabled",
-		"link": "Subscription link", "copyConfig": "Copy", "chart": "Daily usage", "total": "Total", "down": "Download", "up": "Upload",
+		"files": "VPN files", "user": "Username", "pass": "Password", "showQR": "Show QR",
+		"filesHint": "Download the file and import it into the WireGuard or OpenVPN Connect app.",
+		"link":      "Subscription link", "copyConfig": "Copy", "chart": "Daily usage", "total": "Total", "down": "Download", "up": "Upload",
 	},
 }
 
@@ -202,9 +228,22 @@ func Render(w http.ResponseWriter, d Data) error {
 		}
 	}
 	v.chart()
+	if strings.HasPrefix(d.BrandLogo, "data:image/") {
+		v.Logo = template.URL(d.BrandLogo) //nolint:gosec // checked when it was saved
+	}
 	if code, err := qr.Encode(d.SubURL, qr.M); err == nil {
 		code.Scale = 8
 		v.QR = template.URL("data:image/png;base64," + base64.StdEncoding.EncodeToString(code.PNG()))
+	}
+	for _, f := range d.Files {
+		it := fileItem{File: f}
+		if f.Kind == "wireguard" {
+			if code, err := qr.Encode(f.Content, qr.M); err == nil {
+				code.Scale = 6
+				it.QR = template.URL("data:image/png;base64," + base64.StdEncoding.EncodeToString(code.PNG()))
+			}
+		}
+		v.FileItems = append(v.FileItems, it)
 	}
 	for _, l := range d.Links {
 		name := l

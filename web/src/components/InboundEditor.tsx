@@ -1,6 +1,8 @@
 import {
   Alert,
+  Tooltip,
   Badge,
+  Menu,
   Box,
   Button,
   Card,
@@ -28,7 +30,9 @@ import { AreaF, MultiF, NumF, SelectF, SwitchF, TagsF, TextF, getPath, removePat
 
 // --- helpers ---------------------------------------------------------------------
 
-export const MANAGED = ['vless', 'vmess', 'trojan', 'shadowsocks'];
+export const MANAGED = ['vless', 'vmess', 'trojan', 'shadowsocks', 'wireguard', 'openvpn'];
+/** Protocols without Xray transport and TLS settings. */
+const NO_STREAM = ['shadowsocks', 'wireguard', 'openvpn'];
 const SS2022 = ['2022-blake3-aes-128-gcm', '2022-blake3-aes-256-gcm', '2022-blake3-chacha20-poly1305'];
 const SS_METHODS = [...SS2022, 'aes-128-gcm', 'aes-256-gcm', 'chacha20-ietf-poly1305', 'xchacha20-ietf-poly1305'];
 const TRANSPORTS = ['raw', 'xhttp', 'ws', 'grpc', 'httpupgrade', 'kcp'];
@@ -92,6 +96,8 @@ export function problems(raw: Json, t: (fa: string, en: string) => string): stri
 
 /** summary is the one-line description of an inbound. */
 export function summary(raw: Json) {
+  if (raw.protocol === 'wireguard') return `udp : ${raw.port}`;
+  if (raw.protocol === 'openvpn') return `${raw.settings?.proto === 'tcp' ? 'tcp' : 'udp'} : ${raw.port}`;
   const sec = security(raw);
   return `${raw.protocol === 'shadowsocks' ? 'tcp,udp' : network(raw)}${sec !== 'none' ? ' + ' + sec : ''} : ${raw.port}`;
 }
@@ -259,6 +265,20 @@ export const TEMPLATES: Template[] = [
     }),
   },
   {
+    key: 'wireguard',
+    fa: 'WireGuard (تونل)',
+    en: 'WireGuard (tunnel)',
+    hint: ['هر کاربر کلید و IP خودش را دارد؛ با .conf و QR', 'Each user gets their own key and address; .conf and QR'],
+    make: async (tag) => ({ tag, port: 51820, ...(await wireguardInbound()) }),
+  },
+  {
+    key: 'openvpn',
+    fa: 'OpenVPN (تونل)',
+    en: 'OpenVPN (tunnel)',
+    hint: ['اول OpenVPN را روی نود نصب کن', 'Install OpenVPN on the node first'],
+    make: async (tag) => ({ tag, port: 1194, ...openvpnInbound() }),
+  },
+  {
     key: 'ss2022',
     fa: 'Shadowsocks 2022',
     en: 'Shadowsocks 2022',
@@ -275,6 +295,15 @@ export const TEMPLATES: Template[] = [
     }),
   },
 ];
+
+async function wireguardInbound(): Promise<Json> {
+  const k = await post<{ privateKey: string; publicKey: string }>('/tools/wireguard-keys');
+  return { protocol: 'wireguard', settings: { secretKey: k.privateKey, mtu: 1420 }, _asp: { subnet: '10.112.0.0/12' } };
+}
+
+function openvpnInbound(): Json {
+  return { protocol: 'openvpn', settings: { proto: 'udp', subnet: '10.8.0.0/16', dns: ['1.1.1.1', '8.8.8.8'] } };
+}
 
 // --- the editor ---------------------------------------------------------------------
 
@@ -300,7 +329,7 @@ export function InboundEditor({
   if (raw.tag && takenTags.includes(raw.tag)) issues.unshift(t('این نام تکراری است', 'This tag is used twice'));
   const b = { value: raw, onChange: setRaw };
   const proto = raw.protocol;
-  const isSS = proto === 'shadowsocks';
+  const isSS = NO_STREAM.includes(proto);
   const net = network(raw);
   const sec = security(raw);
 
@@ -367,9 +396,11 @@ export function InboundEditor({
                   {t('امنیت', 'Security')}
                 </Tabs.Tab>
               )}
-              <Tabs.Tab value="sniffing" leftSection={<IconRadar size={15} />}>
-                {t('Sniffing', 'Sniffing')}
-              </Tabs.Tab>
+              {proto !== 'wireguard' && proto !== 'openvpn' && (
+                <Tabs.Tab value="sniffing" leftSection={<IconRadar size={15} />}>
+                  {t('Sniffing', 'Sniffing')}
+                </Tabs.Tab>
+              )}
               <Tabs.Tab value="json" leftSection={<IconBraces size={15} />}>
                 JSON
               </Tabs.Tab>
@@ -484,7 +515,12 @@ function Section({ title, children, extra }: { title: string; children: React.Re
 function BasicsTab(b: TabProps) {
   const { t } = useI18n();
   const raw = b.value;
-  const changeProtocol = (p: string) => {
+  const changeProtocol = async (p: string) => {
+    if (p === 'wireguard' || p === 'openvpn') {
+      const base = { tag: raw.tag, listen: raw.listen, port: raw.port };
+      b.onChange(p === 'wireguard' ? { ...base, ...(await wireguardInbound()) } : { ...base, ...openvpnInbound() });
+      return;
+    }
     let next: Json = {
       ...raw,
       protocol: p,
@@ -527,11 +563,16 @@ function BasicsTab(b: TabProps) {
               ],
             },
             {
+              group: t('تونل', 'Tunnel'),
+              items: [
+                { value: 'wireguard', label: 'WireGuard' },
+                { value: 'openvpn', label: t('OpenVPN (نصب روی نود)', 'OpenVPN (installed on the node)') },
+              ],
+            },
+            {
               group: t('مرحله‌ی بعد', 'Coming next'),
               items: [
-                { value: 'wireguard', label: 'WireGuard', disabled: true },
                 { value: 'amneziawg', label: 'AmneziaWG', disabled: true },
-                { value: 'openvpn', label: 'OpenVPN', disabled: true },
                 { value: 'hysteria', label: 'Hysteria2', disabled: true },
               ],
             },
@@ -576,6 +617,8 @@ function ProtocolTab(b: TabProps) {
   const fallbacks: Json[] = getPath(raw, 'settings.fallbacks') ?? [];
   const setFallbacks = (f: Json[]) => b.onChange(setPath(raw, 'settings.fallbacks', f));
 
+  if (p === 'wireguard') return <WireGuardSettings {...b} />;
+  if (p === 'openvpn') return <OpenVPNSettings {...b} />;
   if (p === 'shadowsocks') {
     const method = getPath(raw, 'settings.method') ?? SS2022[0];
     return (
@@ -843,7 +886,209 @@ function StreamTab({ net, ...b }: TabProps & { net: string }) {
           <TextF {...b} path="streamSettings.sockopt.interface" label={t('کارت شبکه', 'Interface')} placeholder="eth0" />
         </SimpleGrid>
       </Section>
+      <FinalMaskSection {...b} />
     </Stack>
+  );
+}
+
+interface MaskType {
+  type: string;
+  layer: 'tcp' | 'udp' | 'both';
+  fa: string;
+  en: string;
+  fields?: { key: string; label: string; placeholder?: string; gen?: boolean }[];
+  json?: boolean;
+}
+
+/** The masks Xray's finalmask offers, with the settings each takes. */
+const MASKS: MaskType[] = [
+  {
+    type: 'salamander',
+    layer: 'udp',
+    fa: 'Salamander (مبهم‌سازی Hysteria/QUIC)',
+    en: 'Salamander (Hysteria/QUIC obfuscation)',
+    fields: [{ key: 'password', label: 'password', gen: true }],
+  },
+  {
+    type: 'mkcp-aes128gcm',
+    layer: 'udp',
+    fa: 'mKCP رمزنگاری AES-128-GCM',
+    en: 'mKCP AES-128-GCM',
+    fields: [{ key: 'password', label: 'password', gen: true }],
+  },
+  { type: 'mkcp-original', layer: 'udp', fa: 'mKCP اصلی', en: 'mKCP original' },
+  { type: 'header-wireguard', layer: 'udp', fa: 'شبیه WireGuard', en: 'Looks like WireGuard' },
+  { type: 'header-dtls', layer: 'udp', fa: 'شبیه DTLS', en: 'Looks like DTLS' },
+  { type: 'header-srtp', layer: 'udp', fa: 'شبیه SRTP (تماس تصویری)', en: 'Looks like SRTP (video call)' },
+  { type: 'header-utp', layer: 'udp', fa: 'شبیه uTP (تورنت)', en: 'Looks like uTP (BitTorrent)' },
+  { type: 'header-wechat', layer: 'udp', fa: 'شبیه تماس WeChat', en: 'Looks like a WeChat call' },
+  { type: 'header-dns', layer: 'udp', fa: 'شبیه DNS', en: 'Looks like DNS', fields: [{ key: 'domain', label: 'domain', placeholder: 'example.com' }] },
+  {
+    type: 'xdns',
+    layer: 'udp',
+    fa: 'تونل در DNS (xdns)',
+    en: 'Tunnel in DNS (xdns)',
+    fields: [{ key: 'domain', label: 'domain', placeholder: 't.example.com' }],
+  },
+  {
+    type: 'xicmp',
+    layer: 'udp',
+    fa: 'تونل در ICMP (xicmp)',
+    en: 'Tunnel in ICMP (xicmp)',
+    fields: [{ key: 'listenIp', label: 'listenIp', placeholder: '0.0.0.0' }],
+  },
+  { type: 'noise', layer: 'udp', fa: 'نویز (بسته‌های اضافه)', en: 'Noise (extra packets)', json: true },
+  { type: 'header-custom', layer: 'both', fa: 'هدر دلخواه', en: 'Custom header', json: true },
+  {
+    type: 'sudoku',
+    layer: 'both',
+    fa: 'Sudoku',
+    en: 'Sudoku',
+    fields: [
+      { key: 'password', label: 'password', gen: true },
+      { key: 'ascii', label: 'ascii', placeholder: 'prefer_entropy' },
+    ],
+  },
+  { type: 'fragment', layer: 'tcp', fa: 'تکه‌تکه کردن (fragment)', en: 'Fragment', json: true },
+];
+
+/**
+ * FinalMaskSection edits streamSettings.finalmask: masks over the raw TCP or
+ * UDP the transport sends. Clients must use the same masks; links carry them
+ * (fm=), so apps that understand it match by themselves.
+ */
+function FinalMaskSection(b: TabProps) {
+  const { t, lang } = useI18n();
+  const raw = b.value;
+  const fm: Json = getPath(raw, 'streamSettings.finalmask') ?? {};
+  const set = (layer: 'tcp' | 'udp', list: Json[]) => {
+    const next = { ...fm, [layer]: list.length ? list : undefined };
+    if (!next.tcp) delete next.tcp;
+    if (!next.udp) delete next.udp;
+    b.onChange(Object.keys(next).length ? setPath(raw, 'streamSettings.finalmask', next) : removePath(raw, 'streamSettings.finalmask'));
+  };
+  const rows: { layer: 'tcp' | 'udp'; k: number; m: Json }[] = [
+    ...((fm.tcp ?? []) as Json[]).map((m, k) => ({ layer: 'tcp' as const, k, m })),
+    ...((fm.udp ?? []) as Json[]).map((m, k) => ({ layer: 'udp' as const, k, m })),
+  ];
+  const add = (mt: MaskType, layer: 'tcp' | 'udp') => {
+    const settings: Json = {};
+    for (const f of mt.fields ?? []) if (f.gen) settings[f.key] = hex(16);
+    if (mt.type === 'fragment') Object.assign(settings, { packets: 'tlshello', length: '100-200', delay: '10-20' });
+    if (mt.type === 'noise') Object.assign(settings, { noise: [{ rand: '10-20', delay: '10-16' }] });
+    const list = [...((fm[layer] ?? []) as Json[]), Object.keys(settings).length ? { type: mt.type, settings } : { type: mt.type }];
+    set(layer, list);
+  };
+  return (
+    <Section
+      title="Finalmask"
+      extra={
+        <Menu position="bottom-end" width={300}>
+          <Menu.Target>
+            <Button size="compact-xs" variant="light" leftSection={<IconPlus size={13} />}>
+              {t('افزودن ماسک', 'Add a mask')}
+            </Button>
+          </Menu.Target>
+          <Menu.Dropdown>
+            <Menu.Label>UDP</Menu.Label>
+            {MASKS.filter((m) => m.layer !== 'tcp').map((m) => (
+              <Menu.Item key={'u' + m.type} onClick={() => add(m, 'udp')}>
+                {lang === 'fa' ? m.fa : m.en}
+              </Menu.Item>
+            ))}
+            <Menu.Label>TCP</Menu.Label>
+            {MASKS.filter((m) => m.layer !== 'udp').map((m) => (
+              <Menu.Item key={'t' + m.type} onClick={() => add(m, 'tcp')}>
+                {lang === 'fa' ? m.fa : m.en}
+              </Menu.Item>
+            ))}
+          </Menu.Dropdown>
+        </Menu>
+      }
+    >
+      <Text size="xs" c="dimmed" mt={-6}>
+        {t(
+          'ماسک روی بسته‌های خام اعمال می‌شود تا ترافیک شبیه چیز دیگری شود (مثلاً mKCP یا Hysteria شبیه WireGuard یا DTLS). کلاینت باید همین ماسک را داشته باشد؛ در لینک کاربرها (fm=) گذاشته می‌شود.',
+          'Masks wrap the raw packets so the traffic looks like something else (for example mKCP or Hysteria looking like WireGuard or DTLS). Clients need the same masks; they go into user links (fm=).',
+        )}
+      </Text>
+      {rows.length === 0 && (
+        <Text size="sm" c="dimmed">
+          {t('بدون ماسک', 'No masks')}
+        </Text>
+      )}
+      {rows.map(({ layer, k, m }) => {
+        const mt = MASKS.find((x) => x.type === m.type);
+        const list = (fm[layer] ?? []) as Json[];
+        const upd = (v: Json) =>
+          set(
+            layer,
+            list.map((x, n) => (n === k ? v : x)),
+          );
+        return (
+          <Box key={layer + k} p="sm" style={{ border: '1px solid var(--asp-border)', borderRadius: 12 }}>
+            <Group justify="space-between" mb={mt?.fields || mt?.json ? 'xs' : 0}>
+              <Group gap="xs">
+                <Badge variant="light" color={layer === 'udp' ? 'grape' : 'blue'}>
+                  {layer.toUpperCase()}
+                </Badge>
+                <Text size="sm" fw={700}>
+                  {mt ? (lang === 'fa' ? mt.fa : mt.en) : m.type}
+                </Text>
+              </Group>
+              <Button
+                size="compact-xs"
+                variant="subtle"
+                color="red"
+                onClick={() =>
+                  set(
+                    layer,
+                    list.filter((_, n) => n !== k),
+                  )
+                }
+                aria-label="remove"
+              >
+                <IconTrash size={14} />
+              </Button>
+            </Group>
+            {mt?.fields && (
+              <SimpleGrid cols={{ base: 1, sm: 2 }}>
+                {mt.fields.map((f) => (
+                  <TextF key={f.key} value={m} onChange={upd} path={`settings.${f.key}`} label={f.label} placeholder={f.placeholder} mono />
+                ))}
+              </SimpleGrid>
+            )}
+            {mt?.json && <JsonField value={m.settings ?? {}} onChange={(v) => upd({ ...m, settings: v })} />}
+          </Box>
+        );
+      })}
+    </Section>
+  );
+}
+
+function JsonField({ value, onChange }: { value: Json; onChange: (v: Json) => void }) {
+  const { t } = useI18n();
+  const [text, setText] = useState(() => JSON.stringify(value, null, 2));
+  const [err, setErr] = useState('');
+  return (
+    <Textarea
+      className="code-area"
+      label="settings (JSON)"
+      autosize
+      minRows={3}
+      maxRows={12}
+      value={text}
+      error={err || undefined}
+      onChange={(e) => {
+        setText(e.currentTarget.value);
+        try {
+          onChange(JSON.parse(e.currentTarget.value));
+          setErr('');
+        } catch {
+          setErr(t('JSON نامعتبر', 'Invalid JSON'));
+        }
+      }}
+    />
   );
 }
 
@@ -1313,5 +1558,94 @@ function ClientHints({ tls, ...b }: TabProps & { tls?: boolean }) {
       </SimpleGrid>
       {tls && <SwitchF {...b} path="_asp.allowInsecure" label={t('گواهی نامعتبر مجاز (فقط sing-box)', 'Allow insecure (sing-box only)')} />}
     </Section>
+  );
+}
+
+function WireGuardSettings(b: TabProps) {
+  const i = useI18n();
+  const { t } = i;
+  const raw = b.value;
+  const [pub, setPub] = useState('');
+  const priv = getPath(raw, 'settings.secretKey');
+  useEffect(() => {
+    if (!priv) return setPub('');
+    post<{ publicKey: string }>('/tools/wireguard-public-key', { privateKey: priv })
+      .then((r) => setPub(r.publicKey))
+      .catch(() => setPub(''));
+  }, [priv]);
+  return (
+    <Stack>
+      <Alert variant="light" color="teal" p="xs">
+        <Text size="xs">
+          {t(
+            'WireGuard داخل خود نود اجرا می‌شود و نصب جدا نمی‌خواهد. هر کاربر کلید و IP تونل خودش را دارد؛ حجم، تاریخ، سرعت و قطع کاربر مثل بقیه‌ی پروتکل‌ها اعمال می‌شود و ترافیکش از مسیریابی (WARP، Psiphon…) هم رد می‌شود. برای تونل از ایران، در «هاست‌ها» آدرس را IP سرور ایران بگذار.',
+            'WireGuard runs inside the node; nothing to install. Each user has their own key and tunnel address; traffic, dates, speed and cut-offs apply as for the other protocols, and its traffic follows routing (WARP, Psiphon…). To tunnel through Iran, set the address to the Iran server’s IP under “Hosts”.',
+          )}
+        </Text>
+      </Alert>
+      <Section title={t('کلید سرور', 'Server key')}>
+        <TextF
+          {...b}
+          path="settings.secretKey"
+          label={t('کلید خصوصی سرور', 'Server private key')}
+          mono
+          rightSection={
+            <Tooltip label={t('کلید جدید', 'New key')}>
+              <Button
+                size="compact-xs"
+                variant="subtle"
+                onClick={async () => {
+                  const k = await post<{ privateKey: string }>('/tools/wireguard-keys');
+                  b.onChange(setPath(raw, 'settings.secretKey', k.privateKey));
+                }}
+              >
+                <IconRefresh size={14} />
+              </Button>
+            </Tooltip>
+          }
+        />
+        {pub && (
+          <Text size="xs" c="dimmed" className="mono">
+            {t('کلید عمومی: ', 'Public key: ')}
+            {pub}
+          </Text>
+        )}
+      </Section>
+      <Section title={t('شبکه‌ی تونل', 'Tunnel network')}>
+        <SimpleGrid cols={{ base: 1, sm: 2 }}>
+          <TextF
+            {...b}
+            path="_asp.subnet"
+            label={t('محدوده‌ی IP کاربرها', 'Users’ address range')}
+            placeholder="10.112.0.0/12"
+            mono
+            help={t('هر کاربر یک IP ثابت از این محدوده می‌گیرد', 'Each user gets a fixed address in it')}
+          />
+          <NumF {...b} path="settings.mtu" label="MTU" min={1280} max={1500} />
+        </SimpleGrid>
+        <TagsF {...b} path="_asp.dns" label={t('DNS کاربر', 'Users’ DNS')} placeholder="1.1.1.1" data={['1.1.1.1', '8.8.8.8', '9.9.9.9']} />
+      </Section>
+    </Stack>
+  );
+}
+
+function OpenVPNSettings(b: TabProps) {
+  const { t } = useI18n();
+  return (
+    <Stack>
+      <Alert variant="light" color="orange" p="xs">
+        <Text size="xs">
+          {t(
+            'OpenVPN برنامه‌ی جدایی است: اول در «نودها» ← منوی نود ← «هسته‌ها» آن را روی هر نودی که می‌خواهی نصب کن (و هر وقت خواستی پاکش کن). کاربرها با نام کاربری و رمز خودشان وصل می‌شوند و فایل .ovpn را از صفحه‌ی اشتراک می‌گیرند. حجم، تاریخ و اتصال هم‌زمان اعمال می‌شود. برای تونل از ایران، در «هاست‌ها» آدرس را IP سرور ایران بگذار.',
+            'OpenVPN is a separate program: first install it on each node you want under Nodes → node menu → Cores (and remove it whenever you like). Users connect with their own username and password and take the .ovpn file from their subscription page. Traffic, dates and simultaneous connections are enforced. To tunnel through Iran, set the address to the Iran server’s IP under “Hosts”.',
+          )}
+        </Text>
+      </Alert>
+      <SimpleGrid cols={{ base: 1, sm: 2 }}>
+        <SelectF {...b} path="settings.proto" label={t('پروتکل', 'Protocol')} data={['udp', 'tcp']} />
+        <TextF {...b} path="settings.subnet" label={t('محدوده‌ی IP کاربرها', 'Users’ address range')} placeholder="10.8.0.0/16" mono />
+      </SimpleGrid>
+      <TagsF {...b} path="settings.dns" label={t('DNS کاربر', 'Users’ DNS')} placeholder="1.1.1.1" data={['1.1.1.1', '8.8.8.8', '9.9.9.9']} />
+    </Stack>
   );
 }

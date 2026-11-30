@@ -12,13 +12,17 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"net/netip"
+	"slices"
 	"sort"
 	"strings"
 	"sync"
+	"sync/atomic"
 
 	"github.com/xtls/xray-core/common/protocol"
 	"github.com/xtls/xray-core/core"
 	"github.com/xtls/xray-core/features/inbound"
+	"github.com/xtls/xray-core/features/routing"
 	"github.com/xtls/xray-core/features/stats"
 	"github.com/xtls/xray-core/infra/conf"
 	"github.com/xtls/xray-core/infra/conf/serial"
@@ -32,6 +36,8 @@ import (
 	vmessin "github.com/xtls/xray-core/proxy/vmess/inbound"
 
 	"github.com/behzadtaghdisi/asanspart/internal/node/guard"
+	"github.com/behzadtaghdisi/asanspart/internal/node/ovpn"
+	"github.com/behzadtaghdisi/asanspart/internal/node/wgserver"
 	"github.com/behzadtaghdisi/asanspart/internal/xrayconf"
 )
 
@@ -62,6 +68,12 @@ type Engine struct {
 	inbounds map[string]*running
 	pending  map[int64]Traffic
 	guard    *guard.Guard
+	// wg are the WireGuard servers, by inbound tag; disp is the dispatcher
+	// of the Xray that runs now, which they hand connections to.
+	wg   map[string]*wgserver.Server
+	disp atomic.Pointer[guard.Dispatcher]
+	// vpn runs the OpenVPN inbounds, when the node has OpenVPN.
+	vpn *ovpn.Manager
 }
 
 type running struct {
@@ -71,7 +83,7 @@ type running struct {
 
 // New returns an engine that runs nothing yet.
 func New() *Engine {
-	return &Engine{inbounds: map[string]*running{}, pending: map[int64]Traffic{}}
+	return &Engine{inbounds: map[string]*running{}, pending: map[int64]Traffic{}, wg: map[string]*wgserver.Server{}}
 }
 
 // SetGuard puts g in front of Xray from the next start on: it enforces
@@ -79,6 +91,13 @@ func New() *Engine {
 func (e *Engine) SetGuard(g *guard.Guard) {
 	e.mu.Lock()
 	e.guard = g
+	e.mu.Unlock()
+}
+
+// SetOpenVPN lets the engine run OpenVPN inbounds with m.
+func (e *Engine) SetOpenVPN(m *ovpn.Manager) {
+	e.mu.Lock()
+	e.vpn = m
 	e.mu.Unlock()
 }
 
@@ -174,9 +193,23 @@ func (e *Engine) restart(base []byte, inbounds []xrayconf.Inbound, desired map[s
 		return err
 	}
 	run := map[string]*running{}
+	var wg []*running
+	drop := map[int]bool{}
 	for i := range inbounds {
 		in := inbounds[i]
 		if !in.Managed() {
+			continue
+		}
+		if in.Protocol == xrayconf.WireGuard {
+			// WireGuard runs on the node's own server, not in Xray.
+			r := &running{in: in, clients: desired[in.Tag]}
+			run[in.Tag], drop[i] = r, true
+			wg = append(wg, r)
+			continue
+		}
+		if in.Protocol == xrayconf.OpenVPN {
+			// OpenVPN runs as its own program.
+			run[in.Tag], drop[i] = &running{in: in, clients: desired[in.Tag]}, true
 			continue
 		}
 		clients := make([]json.RawMessage, 0, len(desired[in.Tag]))
@@ -190,7 +223,13 @@ func (e *Engine) restart(base []byte, inbounds []xrayconf.Inbound, desired map[s
 		raws[i] = withClients
 		run[in.Tag] = &running{in: in, clients: desired[in.Tag]}
 	}
-	root["inbounds"], _ = json.Marshal(raws)
+	kept := raws[:0:0]
+	for i, r := range raws {
+		if !drop[i] {
+			kept = append(kept, r)
+		}
+	}
+	root["inbounds"], _ = json.Marshal(kept)
 	full, err := json.Marshal(root)
 	if err != nil {
 		return err
@@ -223,7 +262,9 @@ func (e *Engine) restart(base []byte, inbounds []xrayconf.Inbound, desired map[s
 		return fmt.Errorf("start Xray: %w", err)
 	}
 	e.inst, e.full, e.inbounds = inst, full, run
-	return nil
+	e.setDispatcher()
+	e.syncOpenVPN()
+	return e.startWireGuard(wg)
 }
 
 func (e *Engine) startFrom(full []byte) {
@@ -260,8 +301,35 @@ func (e *Engine) syncUsers(ctx context.Context, desired map[string]map[string]st
 	if !ok {
 		return res, errors.New("xray has no inbound manager")
 	}
+	vpnChanged := false
+	defer func() {
+		if vpnChanged {
+			e.syncOpenVPN()
+		}
+	}()
 	for tag, r := range e.inbounds {
 		want := desired[tag]
+		if r.in.Protocol == xrayconf.WireGuard {
+			if !sameClients(r.clients, want) {
+				added, removed := diffCount(r.clients, want)
+				if err := e.setPeers(r, want); err != nil {
+					return res, fmt.Errorf("WireGuard %s: %w", tag, err)
+				}
+				res.Added += added
+				res.Removed += removed
+			}
+			continue
+		}
+		if r.in.Protocol == xrayconf.OpenVPN {
+			if !sameClients(r.clients, want) {
+				added, removed := diffCount(r.clients, want)
+				r.clients = want
+				vpnChanged = true
+				res.Added += added
+				res.Removed += removed
+			}
+			continue
+		}
 		var toAdd []json.RawMessage
 		var addEmails []string
 		for email, cj := range r.clients {
@@ -423,6 +491,16 @@ func (e *Engine) TakeTraffic() map[int64]Traffic {
 	e.collectLocked()
 	out := e.pending
 	e.pending = map[int64]Traffic{}
+	if e.vpn != nil {
+		for email, t := range e.vpn.TakeTraffic() {
+			if id, ok := xrayconf.ParseEmail(email); ok {
+				o := out[id]
+				o.Up += t.Up
+				o.Down += t.Down
+				out[id] = o
+			}
+		}
+	}
 	return out
 }
 
@@ -431,6 +509,13 @@ func (e *Engine) Online() map[int64][]string {
 	e.mu.Lock()
 	defer e.mu.Unlock()
 	out := map[int64][]string{}
+	if e.vpn != nil {
+		for email, ips := range e.vpn.Online() {
+			if id, ok := xrayconf.ParseEmail(email); ok {
+				out[id] = ips
+			}
+		}
+	}
 	if e.inst == nil {
 		return out
 	}
@@ -448,7 +533,11 @@ func (e *Engine) Online() map[int64][]string {
 			if om := sm.GetOnlineMap("user>>>" + email + ">>>online"); om != nil {
 				if ips := om.List(); len(ips) > 0 {
 					if id, ok := xrayconf.ParseEmail(email); ok {
-						out[id] = ips
+						for _, ip := range ips {
+							if !slices.Contains(out[id], ip) {
+								out[id] = append(out[id], ip)
+							}
+						}
 					}
 				}
 			}
@@ -475,5 +564,212 @@ func (e *Engine) Close() error {
 	e.collectLocked()
 	err := e.inst.Close()
 	e.inst = nil
+	e.disp.Store(nil)
+	for tag, w := range e.wg {
+		w.Close()
+		delete(e.wg, tag)
+	}
+	if e.vpn != nil {
+		e.vpn.Close()
+	}
 	return err
+}
+
+// WireGuardTags lists the WireGuard inbounds that run.
+func (e *Engine) WireGuardTags() []string {
+	e.mu.Lock()
+	defer e.mu.Unlock()
+	out := make([]string, 0, len(e.wg))
+	for tag := range e.wg {
+		out = append(out, tag)
+	}
+	sort.Strings(out)
+	return out
+}
+
+// ResyncOpenVPN starts the OpenVPN inbounds again, after OpenVPN was
+// installed.
+func (e *Engine) ResyncOpenVPN() {
+	e.mu.Lock()
+	defer e.mu.Unlock()
+	e.syncOpenVPN()
+}
+
+// syncOpenVPN runs the OpenVPN inbounds with their users.
+func (e *Engine) syncOpenVPN() {
+	var specs []ovpn.Spec
+	for _, r := range e.inbounds {
+		if r.in.Protocol == xrayconf.OpenVPN {
+			specs = append(specs, openVPNSpec(r))
+		}
+	}
+	if e.vpn == nil {
+		return
+	}
+	e.vpn.Sync(specs)
+}
+
+func openVPNSpec(r *running) ovpn.Spec {
+	var raw struct {
+		Settings struct {
+			Proto  string   `json:"proto"`
+			Subnet string   `json:"subnet"`
+			DNS    []string `json:"dns"`
+			PKI    ovpn.PKI `json:"pki"`
+		} `json:"settings"`
+	}
+	json.Unmarshal(r.in.Raw, &raw) //nolint:errcheck
+	spec := ovpn.Spec{Tag: r.in.Tag, Port: r.in.Port, Proto: raw.Settings.Proto, DNS: raw.Settings.DNS, PKI: raw.Settings.PKI, Users: map[string]ovpn.User{}}
+	if p, err := netip.ParsePrefix(raw.Settings.Subnet); err == nil {
+		spec.Subnet = p
+	}
+	for email, cj := range r.clients {
+		var c struct {
+			Username string `json:"username"`
+			Password string `json:"password"`
+		}
+		if json.Unmarshal([]byte(cj), &c) == nil && c.Username != "" {
+			spec.Users[c.Username] = ovpn.User{Email: email, Password: c.Password}
+		}
+	}
+	return spec
+}
+
+func sameClients(a, b map[string]string) bool {
+	if len(a) != len(b) {
+		return false
+	}
+	for k, v := range a {
+		if b[k] != v {
+			return false
+		}
+	}
+	return true
+}
+
+func diffCount(have, want map[string]string) (added, removed int) {
+	for k, v := range want {
+		if have[k] != v {
+			added++
+		}
+	}
+	for k, v := range have {
+		if want[k] != v {
+			removed++
+		}
+	}
+	return added, removed
+}
+
+func (e *Engine) setDispatcher() {
+	if d, ok := e.inst.GetFeature(routing.DispatcherType()).(*guard.Dispatcher); ok {
+		e.disp.Store(d)
+	} else {
+		e.disp.Store(nil)
+	}
+}
+
+func (e *Engine) dispatcher() wgserver.Dispatcher {
+	if d := e.disp.Load(); d != nil {
+		return d
+	}
+	return nil
+}
+
+// startWireGuard runs a server for each WireGuard inbound, keeping the ones
+// whose settings did not change, and stops the others.
+func (e *Engine) startWireGuard(list []*running) error {
+	want := map[string]bool{}
+	var firstErr error
+	for _, r := range list {
+		want[r.in.Tag] = true
+		cfg, err := wgConfig(&r.in)
+		if err != nil {
+			firstErr = cmpErr(firstErr, err)
+			continue
+		}
+		if old := e.wg[r.in.Tag]; old != nil && old.Config() == cfg {
+			if err := e.setPeers(r, r.clients); err != nil {
+				firstErr = cmpErr(firstErr, err)
+			}
+			continue
+		} else if old != nil {
+			old.Close()
+			delete(e.wg, r.in.Tag)
+		}
+		srv, err := wgserver.Start(cfg, e.dispatcher, nil)
+		if err != nil {
+			firstErr = cmpErr(firstErr, fmt.Errorf("WireGuard %s: %w", r.in.Tag, err))
+			continue
+		}
+		e.wg[r.in.Tag] = srv
+		if err := e.setPeers(r, r.clients); err != nil {
+			firstErr = cmpErr(firstErr, err)
+		}
+	}
+	for tag, w := range e.wg {
+		if !want[tag] {
+			w.Close()
+			delete(e.wg, tag)
+		}
+	}
+	return firstErr
+}
+
+func cmpErr(first, err error) error {
+	if first != nil {
+		return first
+	}
+	return err
+}
+
+func wgConfig(in *xrayconf.Inbound) (wgserver.Config, error) {
+	var raw struct {
+		Port     int `json:"port"`
+		Settings struct {
+			SecretKey string `json:"secretKey"`
+			MTU       int    `json:"mtu"`
+		} `json:"settings"`
+	}
+	if err := json.Unmarshal(in.Raw, &raw); err != nil {
+		return wgserver.Config{}, err
+	}
+	subnet, err := netip.ParsePrefix(in.WGSubnet)
+	if err != nil {
+		return wgserver.Config{}, err
+	}
+	return wgserver.Config{Tag: in.Tag, Port: in.Port, PrivateKey: raw.Settings.SecretKey, Subnet: subnet, MTU: raw.Settings.MTU}, nil
+}
+
+// setPeers gives a WireGuard server its users, without disturbing those who
+// stay, and ends the connections of those who leave.
+func (e *Engine) setPeers(r *running, want map[string]string) error {
+	srv := e.wg[r.in.Tag]
+	peers := make([]wgserver.Peer, 0, len(want))
+	for email, cj := range want {
+		id, ok := xrayconf.ParseEmail(email)
+		if !ok {
+			continue
+		}
+		var c struct {
+			PublicKey string `json:"publicKey"`
+		}
+		json.Unmarshal([]byte(cj), &c) //nolint:errcheck
+		peers = append(peers, wgserver.Peer{PublicKey: c.PublicKey, Address: r.in.WGPeerAddr(id), Email: email})
+	}
+	if srv != nil {
+		if err := srv.SetPeers(peers); err != nil {
+			return err
+		}
+	}
+	for email := range r.clients {
+		if _, ok := want[email]; !ok && e.guard != nil {
+			e.guard.Kill(email, r.in.Tag)
+		}
+	}
+	r.clients = map[string]string{}
+	for k, v := range want {
+		r.clients[k] = v
+	}
+	return nil
 }

@@ -80,13 +80,18 @@ func (s *Server) me(r *http.Request, a *core.Actor) (any, error) {
 	if err != nil {
 		return nil, err
 	}
+	brand, err := s.svc.BrandingOf(r.Context(), a.ID)
+	if err != nil {
+		return nil, err
+	}
 	return struct {
 		*core.AccountView
-		Via     string `json:"via"`
-		SubPath string `json:"subPath"`
-		SubBase string `json:"subBase,omitempty"`
-		Version string `json:"version"`
-	}{v, a.Via, s.subPrefix, strings.TrimSuffix(s.opt.SubBaseURL, "/"), buildinfo.Version}, nil
+		Via      string        `json:"via"`
+		SubPath  string        `json:"subPath"`
+		SubBase  string        `json:"subBase,omitempty"`
+		Version  string        `json:"version"`
+		Branding core.Branding `json:"branding"`
+	}{v, a.Via, s.subPrefix, strings.TrimSuffix(s.opt.SubBaseURL, "/"), buildinfo.Version, brand}, nil
 }
 
 // --- own account -------------------------------------------------------------
@@ -453,6 +458,7 @@ func (s *Server) listUsers(r *http.Request, a *core.Actor) (any, error) {
 		GroupID: queryInt64(r, "groupId"),
 		PlanID:  queryInt64(r, "planId"),
 		Search:  q.Get("search"),
+		Tag:     q.Get("tag"),
 		Sort:    q.Get("sort"),
 		Page:    core.Page{Limit: queryInt(r, "limit"), Offset: queryInt(r, "offset")},
 	})

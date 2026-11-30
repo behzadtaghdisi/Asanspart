@@ -67,14 +67,20 @@ interface Item {
 }
 
 export function Brand() {
+  // Signed in, the account's own (or its reseller's) brand shows.
+  const brand = useMe().data?.branding;
   return (
     <Group gap={10} wrap="nowrap">
-      <div className="brand-mark">
-        <IconBolt size={20} stroke={2.4} />
-      </div>
+      {brand?.logo ? (
+        <img src={brand.logo} alt="" className="brand-logo" />
+      ) : (
+        <div className="brand-mark">
+          <IconBolt size={20} stroke={2.4} />
+        </div>
+      )}
       <div>
         <Text fw={800} fz={17} lh={1} style={{ letterSpacing: '-0.01em' }}>
-          Asanspart
+          {brand?.name || 'Asanspart'}
         </Text>
         <Text fz={10.5} c="dimmed" lh={1.4} fw={600} style={{ letterSpacing: '.08em' }}>
           CONTROL PANEL

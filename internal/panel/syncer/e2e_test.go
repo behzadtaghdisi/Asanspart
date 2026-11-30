@@ -54,6 +54,13 @@ func clientFromLink(t *testing.T, link string) int {
 	if err != nil {
 		t.Fatal(err)
 	}
+	// A WireGuard client run as root would use a kernel TUN, and traffic to
+	// 127.0.0.1 would then skip the tunnel; phones use a userspace one.
+	if out["protocol"] == "wireguard" {
+		if st, ok := out["settings"].(map[string]any); ok {
+			st["noKernelTun"] = true
+		}
+	}
 	socks := freePort(t)
 	cfg := map[string]any{
 		"log":       map[string]any{"loglevel": "warning"},

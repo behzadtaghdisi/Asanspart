@@ -24,6 +24,8 @@ export default function Users() {
   const [search, setSearch] = useState(params.get('q') ?? '');
   const [debounced] = useDebouncedValue(search, 300);
   const [status, setStatus] = useState(params.get('status') ?? '');
+  const [tag, setTag] = useState(params.get('tag') ?? '');
+  const tagList = useQuery({ queryKey: ['users', 'tags'], queryFn: () => get<string[]>('/users/tags'), staleTime: 30_000 });
   const [sort, setSort] = useState<string>(params.get('sort') ?? 'newest');
   const [page, setPage] = useState(1);
   const [create, setCreate] = useState<'one' | 'batch' | null>(() => (params.get('new') ? 'one' : null));
@@ -36,8 +38,8 @@ export default function Users() {
   };
 
   const q = useQuery({
-    queryKey: ['users', debounced, status, sort, page],
-    queryFn: () => get<List<User>>(`/users${qs({ search: debounced, status, sort, limit: PAGE, offset: (page - 1) * PAGE })}`),
+    queryKey: ['users', debounced, status, tag, sort, page],
+    queryFn: () => get<List<User>>(`/users${qs({ search: debounced, status, tag, sort, limit: PAGE, offset: (page - 1) * PAGE })}`),
     placeholderData: keepPreviousData,
     refetchInterval: 20_000,
   });
@@ -81,7 +83,7 @@ export default function Users() {
     setPicked([]);
     setAllMatching(false);
   };
-  useEffect(() => clearSel(), [debounced, status]);
+  useEffect(() => clearSel(), [debounced, status, tag]);
   const narrow = useMediaQuery('(max-width: 48em)');
   const canBulk = can('users.bulk');
   const [bulk, setBulk] = useState<BulkKind | null>(null);
@@ -131,7 +133,7 @@ export default function Users() {
       <Card className="glass table-card">
         <Group p="md" gap="sm" justify="space-between" wrap="wrap" style={{ borderBottom: '1px solid var(--asp-border)' }}>
           <TextInput
-            placeholder={t('جست‌وجو: نام، یادداشت، ایمیل، آیدی تلگرام', 'Search name, note, email, Telegram ID')}
+            placeholder={t('نام، لینک اشتراک یا کانفیگ، برچسب، یادداشت، تلگرام…', 'Name, subscription or config link, tag, note, Telegram…')}
             leftSection={<IconSearch size={16} />}
             value={search}
             onChange={(e) => {
@@ -150,6 +152,21 @@ export default function Users() {
                 }}
               />
             </ScrollArea>
+            {(tagList.data ?? []).length > 0 && (
+              <Select
+                size="xs"
+                w={140}
+                placeholder={`🏷️ ${t('برچسب', 'Tag')}`}
+                clearable
+                searchable
+                data={tagList.data ?? []}
+                value={tag || null}
+                onChange={(x) => {
+                  setTag(x ?? '');
+                  setPage(1);
+                }}
+              />
+            )}
             <Select
               size="xs"
               w={150}
@@ -359,7 +376,7 @@ export default function Users() {
         <BulkModal
           action={bulk}
           count={selCount}
-          target={allMatching ? { filter: { search: debounced, status } } : { ids: picked }}
+          target={allMatching ? { filter: { search: debounced, status, tag } } : { ids: picked }}
           onClose={() => setBulk(null)}
           onDone={() => {
             setBulk(null);

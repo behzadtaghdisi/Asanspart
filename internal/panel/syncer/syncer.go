@@ -9,6 +9,7 @@ import (
 	"fmt"
 	"log/slog"
 	"sort"
+	"strings"
 	"sync"
 	"time"
 
@@ -389,6 +390,31 @@ func (s *Syncer) NodeAction(ctx context.Context, nodeID int64, action string) er
 			return c.Restart(ctx, "service")
 		case "stop":
 			return c.Stop(ctx)
+		case "openvpn-install", "openvpn-uninstall":
+			name, act, _ := strings.Cut(action, "-")
+			if err := c.Core(ctx, name, act); err != nil {
+				return err
+			}
+			// Show the new state soon, and run the OpenVPN inbounds once
+			// it is installed.
+			go func() {
+				for i := 0; i < 60; i++ {
+					time.Sleep(5 * time.Second)
+					ctx, cancel := context.WithTimeout(context.Background(), 30*time.Second)
+					st, err := s.client(t).Status(ctx)
+					cancel()
+					if err != nil || st.Cores == nil {
+						continue
+					}
+					if !st.Cores.OpenVPN.Installing && !st.Cores.OpenVPN.Removing {
+						ctx, cancel := context.WithTimeout(context.Background(), time.Minute)
+						s.SyncNode(ctx, t)
+						cancel()
+						return
+					}
+				}
+			}()
+			return nil
 		}
 		return fmt.Errorf("unknown action %q", action)
 	}

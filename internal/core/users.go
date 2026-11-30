@@ -7,6 +7,7 @@ import (
 	"errors"
 	"fmt"
 	"math"
+	"net/url"
 	"regexp"
 	"strconv"
 	"strings"
@@ -1015,6 +1016,8 @@ type UserFilter struct {
 	GroupID int64  `json:"groupId"`
 	PlanID  int64  `json:"planId"`
 	Search  string `json:"search"`
+	// Tag keeps users with this tag.
+	Tag string `json:"tag"`
 	// Sort is newest (default), username, traffic, expire or online.
 	Sort string `json:"sort"`
 	Page
@@ -1050,10 +1053,16 @@ func (s *Service) ListUsers(ctx context.Context, a *Actor, f UserFilter) ([]*Use
 	if f.PlanID != 0 {
 		conds = append(conds, "u.plan_id = "+arg(f.PlanID))
 	}
+	if f.Tag != "" {
+		conds = append(conds, arg(f.Tag)+" = ANY(u.tags)")
+	}
 	if q := strings.TrimSpace(f.Search); q != "" {
 		like := arg("%" + strings.NewReplacer(`\`, `\\`, "%", `\%`, "_", `\_`).Replace(q) + "%")
+		// A pasted subscription link or config finds its user too.
+		token, secret := searchKeys(q)
 		conds = append(conds, "(u.username ILIKE "+like+" OR u.note ILIKE "+like+" OR u.email ILIKE "+like+
-			" OR u.telegram_id::text = "+arg(q)+")")
+			" OR u.telegram_id::text = "+arg(q)+" OR u.sub_token = "+arg(token)+" OR u.vless_uuid::text = "+arg(secret)+
+			" OR u.trojan_password = "+arg(secret)+" OR "+arg(q)+" = ANY(u.tags))")
 	}
 	where := ""
 	if len(conds) > 0 {
@@ -1091,4 +1100,57 @@ func (s *Service) ListUsers(ctx context.Context, a *Actor, f UserFilter) ([]*Use
 		out = append(out, u)
 	}
 	return out, total, rows.Err()
+}
+
+// searchKeys reads what a search for a pasted link may mean: the
+// subscription token at the end of a subscription link, and the id or
+// password in a config link (vless://ID@…, trojan://PASSWORD@…).
+func searchKeys(q string) (token, secret string) {
+	token, secret = q, q
+	if i := strings.IndexAny(q, "?#"); i >= 0 {
+		token = q[:i]
+	}
+	token = strings.TrimRight(token, "/")
+	if i := strings.LastIndex(token, "/"); i >= 0 {
+		token = token[i+1:]
+	}
+	if _, rest, ok := strings.Cut(q, "://"); ok {
+		if at := strings.Index(rest, "@"); at > 0 {
+			secret, _ = url.PathUnescape(rest[:at])
+		}
+	}
+	return token, secret
+}
+
+// UserTags returns the tags in use on the users the actor may see, most used
+// first.
+func (s *Service) UserTags(ctx context.Context, a *Actor) ([]string, error) {
+	if _, _, err := s.ListUsers(ctx, a, UserFilter{Page: Page{Limit: 1}}); err != nil {
+		return nil, err // the same access as listing users
+	}
+	scope := a.Scope(policy.UsersView)
+	cond, args := "", []any{}
+	switch {
+	case a.Owner || scope == policy.ScopeAll:
+	case scope == policy.ScopeSubtree:
+		cond, args = " WHERE o.path LIKE $1", []any{a.Path + "%"}
+	default:
+		cond, args = " WHERE u.owner_id = $1", []any{a.ID}
+	}
+	rows, err := s.DB.Query(ctx, `SELECT t, count(*) FROM users u JOIN admins o ON o.id = u.owner_id, unnest(u.tags) t`+cond+
+		` GROUP BY t ORDER BY count(*) DESC, t LIMIT 200`, args...)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	out := []string{}
+	for rows.Next() {
+		var t string
+		var n int
+		if err := rows.Scan(&t, &n); err != nil {
+			return nil, err
+		}
+		out = append(out, t)
+	}
+	return out, rows.Err()
 }

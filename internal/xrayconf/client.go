@@ -111,6 +111,9 @@ func ClientSpec(in *Inbound, c Client, address string, port int) (*outbound.Spec
 	}
 	st := raw.StreamSettings
 	s := &outbound.Spec{Server: address, Port: port}
+	if in.Protocol == WireGuard {
+		return wireGuardSpec(in, c, s)
+	}
 
 	switch in.Protocol {
 	case VLESS:
@@ -221,4 +224,32 @@ func NewRealityKeys() (privateKey, publicKey string, err error) {
 	privateKey = base64.RawURLEncoding.EncodeToString(priv)
 	publicKey, err = RealityPublicKey(privateKey)
 	return privateKey, publicKey, err
+}
+
+// wireGuardSpec is the user's WireGuard peer: their own key and tunnel
+// address, the server's public key, and the address and port they connect
+// to (which a host can point at a relay).
+func wireGuardSpec(in *Inbound, c Client, s *outbound.Spec) (*outbound.Spec, error) {
+	var raw struct {
+		Settings struct {
+			SecretKey string `json:"secretKey"`
+			MTU       int    `json:"mtu"`
+		} `json:"settings"`
+	}
+	if err := json.Unmarshal(in.Raw, &raw); err != nil {
+		return nil, err
+	}
+	pub, err := wgPublic(raw.Settings.SecretKey)
+	if err != nil {
+		return nil, err
+	}
+	priv, _ := WGUserKeys(c)
+	mtu := raw.Settings.MTU
+	if mtu == 0 {
+		mtu = 1420
+	}
+	s.Protocol = outbound.WireGuard
+	s.WireGuard = &outbound.WireGuardOptions{PrivateKey: priv, PeerPublicKey: pub, MTU: mtu, KeepAlive: 25,
+		LocalAddress: []string{in.WGPeerAddr(c.ID).String() + "/32"}, AllowedIPs: []string{"0.0.0.0/0", "::/0"}}
+	return s, nil
 }

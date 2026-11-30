@@ -27,6 +27,7 @@ import { useMediaQuery } from '@mantine/hooks';
 import { modals } from '@mantine/modals';
 import {
   IconAlertTriangle,
+  IconCpu,
   IconArrowDown,
   IconArrowUp,
   IconDots,
@@ -50,6 +51,7 @@ import { fieldError } from '../lib/errors';
 import { useI18n } from '../lib/i18n';
 import { useAction, useInbounds, useProfiles } from '../lib/queries';
 import type { Node, NodeSetup } from '../lib/types';
+import { CoresModal } from '../components/CoresModal';
 
 export function flag(cc: string) {
   if (!/^[A-Z]{2}$/.test(cc)) return '🌐';
@@ -71,6 +73,7 @@ export default function Nodes() {
   const profiles = useProfiles();
   const [edit, setEdit] = useState<Node | 'new' | null>(null);
   const [setupFor, setSetupFor] = useState<Node | null>(null);
+  const [coresFor, setCoresFor] = useState<number | null>(null);
   const remove = useAction((id: number) => del(`/nodes/${id}`), {
     invalidate: ['nodes'],
     success: t('نود حذف شد و Xray آن متوقف شد', 'Node deleted and its Xray stopped'),
@@ -209,6 +212,9 @@ export default function Nodes() {
                           >
                             {t('ری‌استارت سرویس نود', 'Restart node service')}
                           </Menu.Item>
+                          <Menu.Item leftSection={<IconCpu size={16} />} onClick={() => setCoresFor(n.id)}>
+                            {t('هسته‌ها (WireGuard / OpenVPN)', 'Cores (WireGuard / OpenVPN)')}
+                          </Menu.Item>
                           <Menu.Divider />
                           {n.managed && (
                             <Menu.Item leftSection={<IconTerminal2 size={16} />} onClick={() => setSetupFor(n)}>
@@ -310,6 +316,36 @@ export default function Nodes() {
                   </Alert>
                 )}
 
+                {n.cores && (n.cores.openvpn.installed || n.cores.openvpn.installing || (n.cores.wireguard.running ?? []).length > 0) && (
+                  <Group gap={6} mt="md">
+                    <Text size="xs" c="dimmed" fw={700}>
+                      {t('هسته‌ها', 'Cores')}
+                    </Text>
+                    {(n.cores.wireguard.running ?? []).length > 0 && (
+                      <Badge size="sm" variant="light" color="teal">
+                        WireGuard
+                      </Badge>
+                    )}
+                    {(n.cores.openvpn.installed || n.cores.openvpn.installing) && (
+                      <Tooltip
+                        label={n.cores.openvpn.error || n.cores.openvpn.version || ''}
+                        disabled={!n.cores.openvpn.error && !n.cores.openvpn.version}
+                        withArrow
+                      >
+                        <Badge
+                          size="sm"
+                          variant="light"
+                          color={n.cores.openvpn.error ? 'red' : n.cores.openvpn.installing ? 'yellow' : 'teal'}
+                          style={{ cursor: manage ? 'pointer' : undefined }}
+                          onClick={() => manage && setCoresFor(n.id)}
+                        >
+                          OpenVPN{n.cores.openvpn.installing ? ' …' : ''}
+                        </Badge>
+                      </Tooltip>
+                    )}
+                  </Group>
+                )}
+
                 {(n.psiphon ?? []).length > 0 && (
                   <Group gap={6} mt="md">
                     <Text size="xs" c="dimmed" fw={700}>
@@ -353,6 +389,9 @@ export default function Nodes() {
         />
       )}
       {setupFor && <SetupModal node={setupFor} onClose={() => setSetupFor(null)} />}
+      {coresFor !== null && q.data?.find((x) => x.id === coresFor) && (
+        <CoresModal node={q.data.find((x) => x.id === coresFor)!} onClose={() => setCoresFor(null)} />
+      )}
     </>
   );
 }
