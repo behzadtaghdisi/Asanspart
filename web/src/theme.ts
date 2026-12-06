@@ -227,7 +227,18 @@ export function makeTheme(accent: Accent) {
         defaultProps: { radius: 'md', withArrow: true, openDelay: 250 },
       },
       Menu: {
-        defaultProps: { radius: 'md', shadow: 'lg', withinPortal: true },
+        // Long menus (inbound templates, routing presets) never leave the
+        // screen: they flip to the roomier side, shrink to the space left and
+        // scroll inside.
+        defaultProps: {
+          radius: 'md',
+          shadow: 'lg',
+          withinPortal: true,
+          middlewares: { flip: true, shift: true, size: { padding: 12 } },
+        },
+        styles: {
+          dropdown: { overflowY: 'auto', overscrollBehavior: 'contain', WebkitOverflowScrolling: 'touch' },
+        },
       },
       Table: {
         defaultProps: {

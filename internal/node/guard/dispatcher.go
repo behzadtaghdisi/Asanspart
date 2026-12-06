@@ -126,10 +126,10 @@ func (d *Dispatcher) Dispatch(ctx context.Context, dest net.Destination) (*trans
 		}
 		return link, err
 	}
-	if t.down != nil || t.counted {
-		link.Reader = &limitReader{Reader: link.Reader, ctx: ctx, lim: t.down, t: t}
+	if t.down != nil || t.counted || t.extra != nil {
+		link.Reader = &limitReader{Reader: link.Reader, ctx: ctx, lim: t.down, t: t, down: true}
 	}
-	if t.up != nil || t.counted {
+	if t.up != nil || t.counted || t.extra != nil {
 		link.Writer = &limitWriter{Writer: link.Writer, ctx: ctx, lim: t.up, t: t}
 	}
 	t.track(link.Reader, link.Writer)
@@ -145,11 +145,11 @@ func (d *Dispatcher) DispatchLink(ctx context.Context, dest net.Destination, lin
 	}
 	if t != nil {
 		defer t.release()
-		if t.up != nil || t.counted {
+		if t.up != nil || t.counted || t.extra != nil {
 			link.Reader = &limitReader{Reader: link.Reader, ctx: ctx, lim: t.up, t: t}
 		}
-		if t.down != nil || t.counted {
-			link.Writer = &limitWriter{Writer: link.Writer, ctx: ctx, lim: t.down, t: t}
+		if t.down != nil || t.counted || t.extra != nil {
+			link.Writer = &limitWriter{Writer: link.Writer, ctx: ctx, lim: t.down, t: t, down: true}
 		}
 		t.track(link.Reader, link.Writer)
 	}
@@ -160,11 +160,13 @@ func (d *Dispatcher) DispatchLink(ctx context.Context, dest net.Destination, lin
 var errQuota = ErrBlocked
 
 // pass counts n bytes of the ticket's user and waits for the speed limit.
-func pass(ctx context.Context, t *ticket, lim *rate.Limiter, n int) error {
+// down tells the direction, for the inbound multiplier.
+func pass(ctx context.Context, t *ticket, lim *rate.Limiter, n int, down bool) error {
 	if t.c.dead.Load() {
 		return ErrBlocked
 	}
-	if t.counted && t.u.add(int64(n)) {
+	charged := t.weigh(int64(n), down)
+	if t.counted && t.u.add(charged) {
 		go t.g.cutTraffic(t.email)
 		return errQuota
 	}
@@ -179,6 +181,8 @@ type limitReader struct {
 	ctx context.Context
 	lim *rate.Limiter
 	t   *ticket
+	// down is set when the data goes to the user.
+	down bool
 }
 
 func (r *limitReader) ReadMultiBuffer() (buf.MultiBuffer, error) {
@@ -195,7 +199,7 @@ func (r *limitReader) ReadMultiBufferTimeout(d time.Duration) (buf.MultiBuffer, 
 
 func (r *limitReader) after(mb buf.MultiBuffer, err error) (buf.MultiBuffer, error) {
 	if n := mb.Len(); n > 0 {
-		if perr := pass(r.ctx, r.t, r.lim, int(n)); perr != nil {
+		if perr := pass(r.ctx, r.t, r.lim, int(n), r.down); perr != nil {
 			buf.ReleaseMulti(mb)
 			return nil, perr
 		}
@@ -211,11 +215,13 @@ type limitWriter struct {
 	ctx context.Context
 	lim *rate.Limiter
 	t   *ticket
+	// down is set when the data goes to the user.
+	down bool
 }
 
 func (w *limitWriter) WriteMultiBuffer(mb buf.MultiBuffer) error {
 	if n := mb.Len(); n > 0 {
-		if err := pass(w.ctx, w.t, w.lim, int(n)); err != nil {
+		if err := pass(w.ctx, w.t, w.lim, int(n), w.down); err != nil {
 			buf.ReleaseMulti(mb)
 			return err
 		}

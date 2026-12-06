@@ -46,6 +46,7 @@ type User struct {
 	SpeedUpMbps       int               `json:"speedUpMbps"`
 	PlanID            *int64            `json:"planId,omitempty"`
 	NextPlanID        *int64            `json:"nextPlanId,omitempty"`
+	NextPlan          *CustomPlan       `json:"nextPlan,omitempty"`
 	AllocatedBytes    int64             `json:"allocatedBytes"`
 	ResetCount        int               `json:"resetCount"`
 	Note              string            `json:"note"`
@@ -74,7 +75,7 @@ const userSelect = `SELECT u.id, u.username, u.owner_id, o.username, o.path, u.e
 	u.lifetime_used_bytes, u.reset_strategy, u.reset_interval_days, u.last_reset_at, u.expire_at, u.hold_days,
 	u.first_used_at, u.device_limit, u.ip_limit, u.speed_down_mbps, u.speed_up_mbps, u.plan_id, u.next_plan_id,
 	u.allocated_bytes, u.reset_count, u.note, u.tags, u.telegram_id, u.email, u.sub_revoked_at, u.last_online_at,
-	u.ip_limit_hits, u.ip_limit_hit_at, u.created_at, u.updated_at,
+	u.ip_limit_hits, u.ip_limit_hit_at, u.created_at, u.updated_at, u.next_plan,
 	array(SELECT ug.group_id FROM user_groups ug WHERE ug.user_id = u.id ORDER BY ug.group_id)
 	FROM users u JOIN admins o ON o.id = u.owner_id`
 
@@ -85,7 +86,7 @@ func scanUser(row pgx.Row) (*User, error) {
 		&u.LifetimeUsedBytes, &u.ResetStrategy, &u.ResetIntervalDays, &u.LastResetAt, &u.ExpireAt, &u.HoldDays,
 		&u.FirstUsedAt, &u.DeviceLimit, &u.IPLimit, &u.SpeedDownMbps, &u.SpeedUpMbps, &u.PlanID, &u.NextPlanID,
 		&u.AllocatedBytes, &u.ResetCount, &u.Note, &u.Tags, &u.TelegramID, &u.Email, &u.SubRevokedAt, &u.LastOnlineAt,
-		&u.IPLimitHits, &u.IPLimitHitAt, &u.CreatedAt, &u.UpdatedAt, &u.GroupIDs)
+		&u.IPLimitHits, &u.IPLimitHitAt, &u.CreatedAt, &u.UpdatedAt, &u.NextPlan, &u.GroupIDs)
 	if u.Tags == nil {
 		u.Tags = []string{}
 	}
@@ -153,25 +154,27 @@ func (s *Service) decorate(u *User) {
 // UserInput creates a user. With a plan, the plan's settings replace the
 // plan-related fields.
 type UserInput struct {
-	Username          string   `json:"username"`
-	OwnerID           int64    `json:"ownerId"`
-	PlanID            int64    `json:"planId"`
-	TrafficLimitBytes int64    `json:"trafficLimitBytes"`
-	Days              int      `json:"days"`
-	OnHold            bool     `json:"onHold"`
-	DeviceLimit       int      `json:"deviceLimit"`
-	IPLimit           int      `json:"ipLimit"`
-	SpeedDownMbps     int      `json:"speedDownMbps"`
-	SpeedUpMbps       int      `json:"speedUpMbps"`
-	ResetStrategy     string   `json:"resetStrategy"`
-	ResetIntervalDays int      `json:"resetIntervalDays"`
-	GroupIDs          []int64  `json:"groupIds"`
-	NextPlanID        *int64   `json:"nextPlanId"`
-	Note              string   `json:"note"`
-	Tags              []string `json:"tags"`
-	TelegramID        *int64   `json:"telegramId"`
-	Email             string   `json:"email"`
-	Enabled           *bool    `json:"enabled"`
+	Username          string  `json:"username"`
+	OwnerID           int64   `json:"ownerId"`
+	PlanID            int64   `json:"planId"`
+	TrafficLimitBytes int64   `json:"trafficLimitBytes"`
+	Days              int     `json:"days"`
+	OnHold            bool    `json:"onHold"`
+	DeviceLimit       int     `json:"deviceLimit"`
+	IPLimit           int     `json:"ipLimit"`
+	SpeedDownMbps     int     `json:"speedDownMbps"`
+	SpeedUpMbps       int     `json:"speedUpMbps"`
+	ResetStrategy     string  `json:"resetStrategy"`
+	ResetIntervalDays int     `json:"resetIntervalDays"`
+	GroupIDs          []int64 `json:"groupIds"`
+	NextPlanID        *int64  `json:"nextPlanId"`
+	// NextPlan is a next plan given by hand instead of NextPlanID.
+	NextPlan   *CustomPlan `json:"nextPlan"`
+	Note       string      `json:"note"`
+	Tags       []string    `json:"tags"`
+	TelegramID *int64      `json:"telegramId"`
+	Email      string      `json:"email"`
+	Enabled    *bool       `json:"enabled"`
 
 	// Credentials, for imports from other panels. Only accounts that see all
 	// users may set them; empty ones are generated.
@@ -321,8 +324,11 @@ func (s *Service) createUsers(ctx context.Context, a *Actor, ins []UserInput, ac
 			if err := s.checkNextPlan(ctx, tx, in.NextPlanID); err != nil {
 				return err
 			}
-
 			allocation := oc.acct.Pool != nil && oc.eff.Mode() == policy.PoolAllocation
+			if err := checkCustomPlan(eff, in.NextPlan, in.NextPlanID, allocation); err != nil {
+				return err
+			}
+
 			params := policy.UserParams{Username: in.Username, TrafficBytes: in.TrafficLimitBytes, Days: in.Days, OnHold: in.OnHold,
 				Devices: in.DeviceLimit, IPs: in.IPLimit, SpeedDownMbps: in.SpeedDownMbps, SpeedUpMbps: in.SpeedUpMbps,
 				GroupIDs: in.GroupIDs, PlanID: in.PlanID}
@@ -375,12 +381,12 @@ func (s *Service) createUsers(ctx context.Context, a *Actor, ins []UserInput, ac
 			err = tx.QueryRow(ctx, `INSERT INTO users (username, owner_id, enabled, status, sub_token, vless_uuid, trojan_password,
 				ss_password, traffic_limit_bytes, reset_strategy, reset_interval_days, expire_at, hold_days, device_limit, ip_limit,
 				speed_down_mbps, speed_up_mbps, plan_id, next_plan_id, allocated_bytes, note, tags, telegram_id, email, created_by,
-				created_at, updated_at)
+				created_at, updated_at, next_plan)
 				VALUES ($1, $2, $3, $4, $5, $6::text::uuid, $7, $8, $9, $10, $11, $12, $13, $14, $15, $16, $17, $18, $19, $20, $21,
-				$22, $23, $24, $25, $26, $26) RETURNING id`,
+				$22, $23, $24, $25, $26, $26, $27) RETURNING id`,
 				in.Username, oc.acct.ID, enabled, status, creds.sub, creds.uuid, creds.trojan, creds.ss, in.TrafficLimitBytes,
 				in.ResetStrategy, in.ResetIntervalDays, expire, holdDays, in.DeviceLimit, in.IPLimit, in.SpeedDownMbps,
-				in.SpeedUpMbps, planID, in.NextPlanID, charge, in.Note, tags, in.TelegramID, in.Email, a.ID, now).Scan(&id)
+				in.SpeedUpMbps, planID, in.NextPlanID, charge, in.Note, tags, in.TelegramID, in.Email, a.ID, now, in.NextPlan).Scan(&id)
 			if err != nil {
 				return userUniqueViolation(err)
 			}
@@ -416,6 +422,43 @@ func applyPlan(in *UserInput, p *Plan) {
 	if len(p.GroupIDs) > 0 {
 		in.GroupIDs = append([]int64{}, p.GroupIDs...)
 	}
+}
+
+// CustomPlan is a next plan given by hand: the user's traffic and days when
+// the current plan ends. Other settings (devices, speed, resets) stay.
+type CustomPlan struct {
+	TrafficLimitBytes int64 `json:"trafficLimitBytes"`
+	DurationDays      int   `json:"durationDays"`
+	StartOnFirstUse   bool  `json:"startOnFirstUse"`
+}
+
+// checkCustomPlan checks a hand-made next plan against the account's limits,
+// as if a user were created with it.
+func checkCustomPlan(eff policy.Effective, c *CustomPlan, planID *int64, allocation bool) error {
+	if c == nil {
+		return nil
+	}
+	if planID != nil {
+		return errInvalid("nextPlan", "both", "give a ready plan or a custom one, not both")
+	}
+	if c.TrafficLimitBytes < 0 || c.DurationDays < 0 || c.DurationDays > 36500 {
+		return errInvalid("nextPlan", "invalid", "traffic and days cannot be negative")
+	}
+	if c.TrafficLimitBytes == 0 && c.DurationDays == 0 {
+		return errInvalid("nextPlan", "empty", "give the next plan some traffic or days")
+	}
+	if c.StartOnFirstUse && c.DurationDays == 0 {
+		return errInvalid("nextPlan", "invalid", "starting on first use needs days")
+	}
+	errs := policy.CheckUser(eff, policy.UserParams{TrafficBytes: c.TrafficLimitBytes, Days: c.DurationDays, OnHold: c.StartOnFirstUse},
+		policy.UserCheck{AllocationPool: allocation})
+	for _, e := range errs {
+		switch e.Field {
+		case "trafficLimitBytes", "days", "onHold":
+			return errInvalid("nextPlan", e.Code, "next plan: "+e.Message)
+		}
+	}
+	return nil
 }
 
 func (s *Service) checkNextPlan(ctx context.Context, q querier, id *int64) error {
@@ -675,23 +718,24 @@ func filterErrors(errs []policy.FieldError, changed map[string]bool) []policy.Fi
 
 // UserPatch changes a user. Absent fields stay as they are.
 type UserPatch struct {
-	Username          *string             `json:"username"`
-	Enabled           *bool               `json:"enabled"`
-	TrafficLimitBytes *int64              `json:"trafficLimitBytes"`
-	ExpireAt          Nullable[time.Time] `json:"expireAt"`
-	HoldDays          *int                `json:"holdDays"`
-	DeviceLimit       *int                `json:"deviceLimit"`
-	IPLimit           *int                `json:"ipLimit"`
-	SpeedDownMbps     *int                `json:"speedDownMbps"`
-	SpeedUpMbps       *int                `json:"speedUpMbps"`
-	ResetStrategy     *string             `json:"resetStrategy"`
-	ResetIntervalDays *int                `json:"resetIntervalDays"`
-	GroupIDs          *[]int64            `json:"groupIds"`
-	NextPlanID        Nullable[int64]     `json:"nextPlanId"`
-	Note              *string             `json:"note"`
-	Tags              *[]string           `json:"tags"`
-	TelegramID        Nullable[int64]     `json:"telegramId"`
-	Email             *string             `json:"email"`
+	Username          *string              `json:"username"`
+	Enabled           *bool                `json:"enabled"`
+	TrafficLimitBytes *int64               `json:"trafficLimitBytes"`
+	ExpireAt          Nullable[time.Time]  `json:"expireAt"`
+	HoldDays          *int                 `json:"holdDays"`
+	DeviceLimit       *int                 `json:"deviceLimit"`
+	IPLimit           *int                 `json:"ipLimit"`
+	SpeedDownMbps     *int                 `json:"speedDownMbps"`
+	SpeedUpMbps       *int                 `json:"speedUpMbps"`
+	ResetStrategy     *string              `json:"resetStrategy"`
+	ResetIntervalDays *int                 `json:"resetIntervalDays"`
+	GroupIDs          *[]int64             `json:"groupIds"`
+	NextPlanID        Nullable[int64]      `json:"nextPlanId"`
+	NextPlan          Nullable[CustomPlan] `json:"nextPlan"`
+	Note              *string              `json:"note"`
+	Tags              *[]string            `json:"tags"`
+	TelegramID        Nullable[int64]      `json:"telegramId"`
+	Email             *string              `json:"email"`
 }
 
 // UpdateUser changes a user. Limits are checked only on the fields that
@@ -777,6 +821,22 @@ func (s *Service) UpdateUser(ctx context.Context, a *Actor, id int64, p UserPatc
 				return err
 			}
 			u.NextPlanID, changed["nextPlanId"] = p.NextPlanID.Value, true
+			if u.NextPlanID != nil {
+				u.NextPlan = nil // a ready plan replaces a custom one
+			}
+		}
+		if p.NextPlan.Set {
+			if p.NextPlan.Value != nil && p.NextPlanID.Set && p.NextPlanID.Value != nil {
+				return errInvalid("nextPlan", "both", "give a ready plan or a custom one, not both")
+			}
+			allocation := op.owner.acct.Pool != nil && op.owner.eff.Mode() == policy.PoolAllocation
+			if err := checkCustomPlan(op.actorEff, p.NextPlan.Value, nil, allocation); err != nil {
+				return err
+			}
+			u.NextPlan, changed["nextPlan"] = p.NextPlan.Value, true
+			if u.NextPlan != nil {
+				u.NextPlanID = nil
+			}
 		}
 		if p.Note != nil {
 			u.Note, changed["note"] = *p.Note, true
@@ -834,10 +894,10 @@ func (s *Service) saveUser(ctx context.Context, q querier, u *User, now time.Tim
 	_, err := q.Exec(ctx, `UPDATE users SET username = $2, enabled = $3, status = $4, traffic_limit_bytes = $5, expire_at = $6,
 		hold_days = $7, device_limit = $8, ip_limit = $9, speed_down_mbps = $10, speed_up_mbps = $11, reset_strategy = $12,
 		reset_interval_days = $13, next_plan_id = $14, note = $15, tags = $16, telegram_id = $17, email = $18,
-		traffic_used_bytes = $19, reset_count = $20, last_reset_at = $21, updated_at = $22 WHERE id = $1`,
+		traffic_used_bytes = $19, reset_count = $20, last_reset_at = $21, updated_at = $22, next_plan = $23 WHERE id = $1`,
 		u.ID, u.Username, u.Enabled, u.Status, u.TrafficLimitBytes, u.ExpireAt, u.HoldDays, u.DeviceLimit, u.IPLimit,
 		u.SpeedDownMbps, u.SpeedUpMbps, u.ResetStrategy, u.ResetIntervalDays, u.NextPlanID, u.Note, u.Tags, u.TelegramID,
-		u.Email, u.TrafficUsedBytes, u.ResetCount, u.LastResetAt, now)
+		u.Email, u.TrafficUsedBytes, u.ResetCount, u.LastResetAt, now, u.NextPlan)
 	return userUniqueViolation(err)
 }
 

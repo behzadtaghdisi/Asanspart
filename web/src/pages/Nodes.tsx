@@ -27,6 +27,7 @@ import { useMediaQuery } from '@mantine/hooks';
 import { modals } from '@mantine/modals';
 import {
   IconAlertTriangle,
+  IconCloudDownload,
   IconCpu,
   IconArrowDown,
   IconArrowUp,
@@ -211,6 +212,25 @@ export default function Nodes() {
                             }
                           >
                             {t('ری‌استارت سرویس نود', 'Restart node service')}
+                          </Menu.Item>
+                          <Menu.Item
+                            leftSection={<IconCloudDownload size={16} />}
+                            onClick={() =>
+                              modals.openConfirmModal({
+                                title: t('به‌روزرسانی نود', 'Update the node'),
+                                children: (
+                                  <Text size="sm">
+                                    {t(
+                                      `نسخه‌ی فعلی ${n.nodeVersion || '—'}. آخرین نسخه روی سرور نصب و نود ری‌استارت می‌شود (چند ثانیه قطعی). سرور باید به GitHub دسترسی داشته باشد.`,
+                                      `Now ${n.nodeVersion || '—'}. The newest version is installed on the server and the node restarts (a few seconds of downtime). The server must reach GitHub.`,
+                                    )}
+                                  </Text>
+                                ),
+                                onConfirm: () => action.mutate({ id: n.id, action: 'update' }),
+                              })
+                            }
+                          >
+                            {t('به‌روزرسانی نود', 'Update node')}
                           </Menu.Item>
                           <Menu.Item leftSection={<IconCpu size={16} />} onClick={() => setCoresFor(n.id)}>
                             {t('هسته‌ها (WireGuard / OpenVPN)', 'Cores (WireGuard / OpenVPN)')}

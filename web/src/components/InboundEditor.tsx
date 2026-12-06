@@ -14,8 +14,10 @@ import {
   Select,
   SimpleGrid,
   Stack,
+  Switch,
   Tabs,
   Text,
+  TextInput,
   Textarea,
 } from '@mantine/core';
 import { useMediaQuery } from '@mantine/hooks';
@@ -89,9 +91,40 @@ export function problems(raw: Json, t: (fa: string, en: string) => string): stri
       if (!ok) p.push(t(`گواهی ${k + 1} ناقص است`, `Certificate ${k + 1} is incomplete`));
     });
   }
+  const mult = getPath(raw, '_asp.trafficMultiplier');
+  if (mult !== undefined && !(mult >= 0 && mult <= 100)) p.push(t('ضریب مصرف بین ۰ و ۱۰۰', 'The traffic multiplier must be 0–100'));
+  if (proto === 'wireguard') {
+    const err = rangeProblem(getPath(raw, '_asp.subnet') || '10.112.0.0/12', 8, 16, t);
+    if (err) p.push(err);
+  }
+  if (proto === 'openvpn' && getPath(raw, 'settings.subnet')) {
+    const err = rangeProblem(getPath(raw, 'settings.subnet'), 8, 29, t);
+    if (err) p.push(err);
+  }
   if (network(raw) === 'grpc' && !getPath(raw, 'streamSettings.grpcSettings.serviceName'))
     p.push(t('نام سرویس gRPC لازم است', 'The gRPC service name is needed'));
   return p;
+}
+
+/** rangeProblem checks a private IPv4 range such as 10.112.0.0/12, the same
+ * way the panel does on save. */
+export function rangeProblem(v: string, minBits: number, maxBits: number, t: (fa: string, en: string) => string): string {
+  const m = /^(\d{1,3})\.(\d{1,3})\.(\d{1,3})\.(\d{1,3})\/(\d{1,2})$/.exec(String(v).trim());
+  if (!m) return t(`«${v}» رنج درستی نیست؛ مثل 10.112.0.0/12`, `"${v}" is not a range such as 10.112.0.0/12`);
+  const o = m.slice(1, 5).map(Number);
+  const bits = Number(m[5]);
+  if (o.some((x) => x > 255)) return t(`«${v}» آدرس نامعتبر دارد`, `"${v}" has an invalid address`);
+  if (bits < minBits || bits > maxBits) return t(`طول رنج باید بین /${minBits} و /${maxBits} باشد`, `The range must be between /${minBits} and /${maxBits}`);
+  const ip = ((o[0] << 24) >>> 0) + (o[1] << 16) + (o[2] << 8) + o[3];
+  const mask = bits === 0 ? 0 : (0xffffffff << (32 - bits)) >>> 0;
+  if (((ip & mask) >>> 0) !== ip) {
+    const n = (ip & mask) >>> 0;
+    const fix = [n >>> 24, (n >>> 16) & 255, (n >>> 8) & 255, n & 255].join('.') + '/' + bits;
+    return t(`«${v}» بیت میزبان دارد؛ درستش ${fix} است`, `"${v}" has host bits set; use ${fix}`);
+  }
+  const priv = o[0] === 10 || (o[0] === 172 && o[1] >= 16 && o[1] <= 31) || (o[0] === 192 && o[1] === 168) || (o[0] === 100 && o[1] >= 64 && o[1] <= 127);
+  if (!priv) return t(`«${v}» رنج عمومی است؛ یک رنج خصوصی مثل 10.x بده`, `"${v}" is public; use a private range such as 10.x`);
+  return '';
 }
 
 /** summary is the one-line description of an inbound. */
@@ -586,13 +619,19 @@ function BasicsTab(b: TabProps) {
           placeholder="0.0.0.0"
           help={t('خالی یعنی همه‌ی آدرس‌ها', 'Empty means every address')}
         />
+        <NumF
+          {...b}
+          path="_asp.trafficMultiplier"
+          label={t('ضریب مصرف اینباند', 'Inbound traffic multiplier')}
+          placeholder="1"
+          min={0}
+          max={100}
+          help={t(
+            'مصرف کاربر روی این اینباند ضربدر این عدد حساب می‌شود (روی ضریب نود). ۰ یعنی رایگان.',
+            "Usage on this inbound is multiplied by this (on top of the node's multiplier). 0 makes it free.",
+          )}
+        />
       </SimpleGrid>
-      <Text size="xs" c="dimmed">
-        {t(
-          'کاربرها خودکار به این اینباند اضافه می‌شوند؛ کاربری را دستی اینجا نمی‌نویسی. دسترسی هر کاربر با «گروه‌ها» تعیین می‌شود.',
-          'Users are added automatically; you never list them here. Groups decide who can use it.',
-        )}
-      </Text>
     </Stack>
   );
 }
@@ -1007,10 +1046,7 @@ function FinalMaskSection(b: TabProps) {
       }
     >
       <Text size="xs" c="dimmed" mt={-6}>
-        {t(
-          'ماسک روی بسته‌های خام اعمال می‌شود تا ترافیک شبیه چیز دیگری شود (مثلاً mKCP یا Hysteria شبیه WireGuard یا DTLS). کلاینت باید همین ماسک را داشته باشد؛ در لینک کاربرها (fm=) گذاشته می‌شود.',
-          'Masks wrap the raw packets so the traffic looks like something else (for example mKCP or Hysteria looking like WireGuard or DTLS). Clients need the same masks; they go into user links (fm=).',
-        )}
+        {t('ترافیک را شبیه پروتکل دیگری می‌کند؛ کلاینت هم باید همین را داشته باشد.', 'Makes traffic look like another protocol; clients need the same mask.')}
       </Text>
       {rows.length === 0 && (
         <Text size="sm" c="dimmed">
@@ -1575,14 +1611,6 @@ function WireGuardSettings(b: TabProps) {
   }, [priv]);
   return (
     <Stack>
-      <Alert variant="light" color="teal" p="xs">
-        <Text size="xs">
-          {t(
-            'WireGuard داخل خود نود اجرا می‌شود و نصب جدا نمی‌خواهد. هر کاربر کلید و IP تونل خودش را دارد؛ حجم، تاریخ، سرعت و قطع کاربر مثل بقیه‌ی پروتکل‌ها اعمال می‌شود و ترافیکش از مسیریابی (WARP، Psiphon…) هم رد می‌شود. برای تونل از ایران، در «هاست‌ها» آدرس را IP سرور ایران بگذار.',
-            'WireGuard runs inside the node; nothing to install. Each user has their own key and tunnel address; traffic, dates, speed and cut-offs apply as for the other protocols, and its traffic follows routing (WARP, Psiphon…). To tunnel through Iran, set the address to the Iran server’s IP under “Hosts”.',
-          )}
-        </Text>
-      </Alert>
       <Section title={t('کلید سرور', 'Server key')}>
         <TextF
           {...b}
@@ -1625,7 +1653,100 @@ function WireGuardSettings(b: TabProps) {
         </SimpleGrid>
         <TagsF {...b} path="_asp.dns" label={t('DNS کاربر', 'Users’ DNS')} placeholder="1.1.1.1" data={['1.1.1.1', '8.8.8.8', '9.9.9.9']} />
       </Section>
+      <WGObfsSection {...b} />
     </Stack>
+  );
+}
+
+// Signature packets an AmneziaWG client sends before each handshake, made
+// to look like another protocol's first packet (AmneziaWG 1.5 syntax).
+const WG_SIGNATURES: { value: string; fa: string; en: string; i1: string }[] = [
+  { value: 'none', fa: 'بدون بسته‌ی امضا', en: 'No signature packet', i1: '' },
+  // QUIC v1 Initial: long header, version 1, 8-byte DCID, no SCID or
+  // token, a 1232-byte payload; the usual size of a browser's first packet.
+  { value: 'quic', fa: 'شبیه QUIC (HTTP/3)', en: 'Looks like QUIC (HTTP/3)', i1: '<b 0xc30000000108><r 8><b 0x000044d0><r 1232>' },
+  // A DNS query for a random .com name, type A.
+  { value: 'dns', fa: 'شبیه درخواست DNS', en: 'Looks like a DNS query', i1: '<r 2><b 0x010000010000000000000a><r 10><b 0x03636f6d0000010001>' },
+  { value: 'random', fa: 'بایت تصادفی', en: 'Random bytes', i1: '<r 96>' },
+];
+
+function randomObfs() {
+  const n = (lo: number, hi: number) => lo + (crypto.getRandomValues(new Uint32Array(1))[0] % (hi - lo + 1));
+  let s1 = n(15, 150);
+  let s2 = n(15, 150);
+  while (s1 + 56 === s2) s2 = n(15, 150);
+  const hs = new Set<number>();
+  while (hs.size < 4) hs.add(n(5, 2147483647));
+  const [h1, h2, h3, h4] = [...hs];
+  return { enabled: true, jc: n(3, 8), jmin: 40, jmax: 70, s1, s2, h1, h2, h3, h4 };
+}
+
+/** WGObfsSection turns on the AmneziaWG disguise of a WireGuard inbound. */
+function WGObfsSection(b: TabProps) {
+  const { t, lang } = useI18n();
+  const raw = b.value;
+  const o: Json | undefined = getPath(raw, '_asp.obfs');
+  const on = !!o?.enabled;
+  const i1: string = o?.i?.[0] ?? '';
+  const sig = WG_SIGNATURES.find((x) => x.i1 === i1)?.value ?? (i1 ? 'custom' : 'none');
+  const set = (next: Json | undefined) => b.onChange(setPath(raw, '_asp.obfs', next));
+  return (
+    <Section title={t('استتار (AmneziaWG)', 'Disguise (AmneziaWG)')}>
+      <Switch
+        checked={on}
+        onChange={(e) => set(e.currentTarget.checked ? { ...randomObfs(), ...(o?.h1 ? { ...o, enabled: true } : {}), i: o?.i ?? [WG_SIGNATURES[1].i1] } : { ...o, enabled: false })}
+        label={t('فعال', 'On')}
+        description={t('فقط برنامه‌های AmneziaWG و Amnezia VPN وصل می‌شوند (فایل .conf از صفحه‌ی اشتراک).', 'Only AmneziaWG and Amnezia VPN apps connect (the .conf file on the subscription page).')}
+      />
+      {on && (
+        <>
+          <Select
+            label={t('بسته‌ی امضا (شبیه‌سازی)', 'Signature packet (imitation)')}
+            allowDeselect={false}
+            data={[
+              ...WG_SIGNATURES.map((x) => ({ value: x.value, label: lang === 'fa' ? x.fa : x.en })),
+              { value: 'custom', label: t('دلخواه (I1)', 'Custom (I1)') },
+            ]}
+            value={sig}
+            onChange={(v) => {
+              const p = WG_SIGNATURES.find((x) => x.value === v);
+              if (p) set({ ...o, i: [p.i1] });
+              else if (v === 'custom') set({ ...o, i: [i1 || '<r 64>'] });
+            }}
+          />
+          {sig === 'custom' && (
+            <TextInput
+              label="I1"
+              classNames={{ input: 'mono ltr' }}
+              placeholder="<b 0x…><r 16>"
+              value={i1}
+              onChange={(e) => set({ ...o, i: [e.currentTarget.value] })}
+            />
+          )}
+          <SimpleGrid cols={{ base: 3, sm: 5 }}>
+            <NumF {...b} path="_asp.obfs.jc" label="Jc" min={0} max={128} />
+            <NumF {...b} path="_asp.obfs.jmin" label="Jmin" min={0} max={1280} />
+            <NumF {...b} path="_asp.obfs.jmax" label="Jmax" min={0} max={1280} />
+            <NumF {...b} path="_asp.obfs.s1" label="S1" min={0} max={984} />
+            <NumF {...b} path="_asp.obfs.s2" label="S2" min={0} max={1096} />
+          </SimpleGrid>
+          <SimpleGrid cols={{ base: 2, sm: 4 }}>
+            <NumF {...b} path="_asp.obfs.h1" label="H1" min={5} />
+            <NumF {...b} path="_asp.obfs.h2" label="H2" min={5} />
+            <NumF {...b} path="_asp.obfs.h3" label="H3" min={5} />
+            <NumF {...b} path="_asp.obfs.h4" label="H4" min={5} />
+          </SimpleGrid>
+          <Group>
+            <Button size="xs" variant="light" leftSection={<IconRefresh size={14} />} onClick={() => set({ ...randomObfs(), i: o?.i ?? [] })}>
+              {t('اعداد تصادفی جدید', 'New random numbers')}
+            </Button>
+            <Text size="xs" c="dimmed">
+              {t('با تغییر اعداد، کاربرها باید فایل جدید را بگیرند.', 'After changing the numbers users need the new file.')}
+            </Text>
+          </Group>
+        </>
+      )}
+    </Section>
   );
 }
 
@@ -1636,8 +1757,8 @@ function OpenVPNSettings(b: TabProps) {
       <Alert variant="light" color="orange" p="xs">
         <Text size="xs">
           {t(
-            'OpenVPN برنامه‌ی جدایی است: اول در «نودها» ← منوی نود ← «هسته‌ها» آن را روی هر نودی که می‌خواهی نصب کن (و هر وقت خواستی پاکش کن). کاربرها با نام کاربری و رمز خودشان وصل می‌شوند و فایل .ovpn را از صفحه‌ی اشتراک می‌گیرند. حجم، تاریخ و اتصال هم‌زمان اعمال می‌شود. برای تونل از ایران، در «هاست‌ها» آدرس را IP سرور ایران بگذار.',
-            'OpenVPN is a separate program: first install it on each node you want under Nodes → node menu → Cores (and remove it whenever you like). Users connect with their own username and password and take the .ovpn file from their subscription page. Traffic, dates and simultaneous connections are enforced. To tunnel through Iran, set the address to the Iran server’s IP under “Hosts”.',
+            'اول OpenVPN را از «نودها ← هسته‌ها» روی نود نصب کن.',
+            'Install OpenVPN on the node first, under Nodes → Cores.',
           )}
         </Text>
       </Alert>

@@ -94,7 +94,8 @@ curl -s -H "Authorization: Bearer $TOKEN" "$BASE/users?status=active&sort=expire
 | `GET/POST /api/profiles` · `GET/PUT/DELETE /api/profiles/{id}` | `{name, config}`. `config` یک کانفیگ کامل Xray است. اینباندهای VLESS، VMess، Trojan، Shadowsocks و Hysteria کاربرهای پنل را می‌گیرند؛ `clients` داخلشان نادیده گرفته می‌شود. هر اینباند `tag` یکتا می‌خواهد. بخش `api` و آمار را خود نود اضافه می‌کند. |
 | `GET /api/inbounds` | همه‌ی اینباندهای مدیریت‌شده با `id`، `profileId`، `tag`، `protocol`، `port`، `network`، `security` |
 | `GET/POST /api/nodes` · `GET/PUT/DELETE /api/nodes/{id}` | `{name, address, key, apiPort, profileId, inboundIds, country, trafficMultiplier, enabled, note, sortOrder}`. بدون `key`، پنل هویت نود را می‌سازد و دستور نصب را از `/setup` می‌دهی. `key` همان کلیدی است که `asanspart node init` چاپ می‌کند (`asnode1.…`). در `PUT` اگر `key` خالی باشد، کلید قبلی می‌ماند. `inboundIds` خالی یعنی همه‌ی اینباندهای پروفایل. پاسخ وضعیت اتصال را دارد: `connected`، `lastSeenAt`، `lastError`، `xrayVersion`، `trafficUpBytes`، `trafficDownBytes`، `onlineUsers`. راز نود هیچ‌وقت برگردانده نمی‌شود. |
-| `GET/POST /api/hosts` · `PUT/DELETE /api/hosts/{id}` | `{inboundId, remark, address, port, sni, hostHeader, path, alpn, fingerprint, allowInsecure, enabled, sortOrder}`. هر Host یک خط در سابسکریپشن است، مثلاً با دامنه یا CDN. اگر اینباندی Host نداشته باشد، برای هر نود یک خط با آدرس نود و پورت اینباند ساخته می‌شود. |
+| `POST /api/hosts/order` | `{ids: [5, 2, 9]}`: ترتیب نمایش هاست‌ها در پنل و در اشتراک کاربرها |
+| `GET/POST /api/hosts` · `PUT/DELETE /api/hosts/{id}` | `{inboundId, remark, address, port, sni, hostHeader, path, alpn, fingerprint, allowInsecure, security, enabled, sortOrder}`. `security`: خالی = مثل اینباند، `tls` = لینک با TLS (مثلاً اینباند ساده پشت CDN)، `none` = بدون TLS (REALITY هیچ‌وقت برداشته نمی‌شود). هر Host یک خط در سابسکریپشن است، مثلاً با دامنه یا CDN. اگر اینباندی Host نداشته باشد، برای هر نود یک خط با آدرس نود و پورت اینباند ساخته می‌شود. |
 
 | `GET /api/assets` · `PUT /api/assets/{name}` · `DELETE /api/assets/{name}` | فایل‌هایی که به همه‌ی نودها فرستاده می‌شوند (مثل `geoip.dat`). `PUT` بدنه را خام می‌گیرد (حداکثر ۱۲۸ مگابایت). |
 | `POST /api/assets/fetch` | `{name, url}`: پنل فایل را خودش از آدرس دانلود می‌کند |
@@ -122,7 +123,7 @@ curl -s -H "Authorization: Bearer $TOKEN" "$BASE/users?status=active&sort=expire
 | درخواست | کار |
 |---|---|
 | `GET /api/users` | پارامترها: `status`، `ownerId`، `groupId`، `planId`، `search`، `sort` (`newest`، `username`، `traffic`، `expire`، `online`)، `limit`، `offset` |
-| `POST /api/users` | `{username, planId, trafficLimitBytes, days, onHold, deviceLimit, ipLimit, speedDownMbps, speedUpMbps, resetStrategy, resetIntervalDays, groupIds, nextPlanId, note, tags, telegramId, email, ownerId}` |
+| `POST /api/users` | `{username, planId, trafficLimitBytes, days, onHold, deviceLimit, ipLimit, speedDownMbps, speedUpMbps, resetStrategy, resetIntervalDays, groupIds, nextPlanId, nextPlan, note, tags, telegramId, email, ownerId}`. `groupIds` شناسه‌های `GET /api/groups` است (نماینده فقط گروه‌های مجاز خودش را می‌بیند و می‌تواند بدهد)؛ خالی = گروه پیش‌فرض. با `planId` گروه‌ها و محدودیت‌ها از پلن می‌آیند. `nextPlan` پلن بعدی دلخواه است: `{trafficLimitBytes, durationDays}`؛ با `nextPlanId` با هم نمی‌آید. |
 | `POST /api/users/batch` | همان، به‌علاوه‌ی `{prefix, first, count}`؛ همه یا هیچ |
 | `GET /api/users/{id}` · `PATCH /api/users/{id}` · `DELETE /api/users/{id}` | دیدن، تغییر، حذف (برگشت حجم با `refunds`) |
 | `POST /api/users/{id}/extend` | `{days, trafficBytes, resetUsed}` |
@@ -130,6 +131,13 @@ curl -s -H "Authorization: Bearer $TOKEN" "$BASE/users?status=active&sort=expire
 | `POST /api/users/{id}/revoke` | لینک سابسکریپشن و رمزهای جدید |
 
 هر کاربر در پاسخ‌ها لینک کامل اشتراکش را در `subscriptionUrl` دارد.
+
+**تمدید از ربات فروش.** دو راه هست:
+
+1. **فوری:** `POST /api/users/{id}/extend` با `{"days": 30, "resetUsed": true}` (یا `trafficBytes` برای حجم اضافه). روز به تاریخ انقضای فعلی اضافه می‌شود، یا اگر گذشته از امروز.
+2. **رزروی (پیشنهادی وقتی کاربر هنوز حجم یا روز دارد):** `PATCH /api/users/{id}` با `{"nextPlanId": 2}` یا `{"nextPlan": {"trafficLimitBytes": 53687091200, "durationDays": 30}}`. لحظه‌ای که پلن فعلی تمام شود، پلن بعدی خودکار شروع می‌شود؛ مصرف صفر و پلن بعدی پاک می‌شود. برای لغو: `{"nextPlanId": null, "nextPlan": null}`.
+
+همین راهنما با مثال‌های آماده (با آدرس پنل خودت) در پنل، صفحه‌ی «مستندات API»، هست و نماینده‌ها هم آن را می‌بینند.
 | `POST /api/users/bulk-action` | `{ids}` یا `{filter: {search, status, …}}` با `action`: `add_days` (`days`، منفی برای کم کردن)، `add_traffic` (`trafficBytes`)، `add_group`/`remove_group` (`groupId`)، `ip_limit`/`device_limit` (`value`)، `speed` (`value` دانلود، `upValue` آپلود به Mbps)، `enable`، `disable`، `reset`، `revoke`، `delete` ← `{done, skipped, failed}` |
 | `GET /api/users/{id}/usage?days=14` | مصرف روزانه (`daily`) و به تفکیک نود (`nodes`) |
 | `GET /api/users/{id}/devices` · `DELETE /api/users/{id}/devices/{deviceId یا all}` | دستگاه‌های ثبت‌شده برای حد دستگاه؛ آزاد کردن |
@@ -144,6 +152,19 @@ curl -s -H "Authorization: Bearer $TOKEN" "$BASE/users?status=active&sort=expire
 | `POST /api/tools/parse-outbound` | `{input}`: لینک، چند لینک، سابسکریپشن یا JSON ← جزئیات، هشدارها، هسته و کانفیگ هر اوت‌باند |
 | `GET /api/dashboard` | خلاصه برای داشبورد (با مشخصات سرور پنل در `server` برای حساب‌هایی که نودها را می‌بینند): تعداد کاربرها به تفکیک وضعیت، آنلاین‌ها (۹۰ ثانیه‌ی اخیر)، کاربرهای نزدیک انقضا و کم‌حجم، ترافیک ۱۴ روز اخیر به تفکیک روز (در منطقه‌ی زمانی پنل) و وضعیت نودها. فقط کاربرهایی که حساب می‌بیند شمرده می‌شوند. |
 | `GET /api/health` | وضعیت و نسخه |
+
+### نگه‌داری، بکاپ و انتقال (فقط مالک)
+| درخواست | کار |
+|---|---|
+| `GET /api/system/backup` | فایل بکاپ کامل (`.json.gz`): همه‌ی جدول‌ها به‌علاوه‌ی کلید رمزنگاری پنل |
+| `POST /api/system/restore?confirm=replace-everything` | بدنه‌ی خام = فایل بکاپ. همه‌چیز جایگزین می‌شود، کلید بکاپ در `panel.json` نوشته می‌شود و پنل ری‌استارت می‌شود |
+| `GET /api/migrate/remnawave/script` | اسکریپت `remnawave-export.sh` برای اجرا روی سرور Remnawave |
+| `POST /api/migrate/remnawave?existing=skip\|update&setPath=1&dryRun=1&ownerId=&groupId=` | بدنه = فایل `remnawave-export.json` ← `{created, updated, skipped, groups, devices, subPath, problems}` |
+| `GET /api/migrate/remnawave/out` | فایل SQL برای برگرداندن همه‌ی کاربرها به Remnawave |
+| `GET /api/system/update` · `POST /api/system/update` | نسخه‌ی فعلی و آخرین نسخه؛ `{target: "panel"\|"both", version}` به‌روزرسانی را درخواست می‌کند (با سرویس `asanspart-update.path` که نصب‌کننده می‌سازد) |
+| `POST /api/nodes/{id}/actions/update` | به‌روزرسانی نود |
+
+مسیر لینک اشتراک از پنل هم قابل تغییر است: در `PUT /api/settings/subscription`، `linkPath` (مسیر لینک‌های جدید، مثلاً `/` یا `/api/sub`) و `extraPaths` (مسیرهای دیگری که هم کار کنند).
 
 ## سابسکریپشن
 

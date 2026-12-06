@@ -140,7 +140,7 @@ var texts = map[string]map[string]string{
 		"hold": "مدت از اولین اتصال شروع می‌شود", "days": "روز", "left": "مانده", "ended": "تمام شده",
 		"active": "فعال", "on_hold": "در انتظار اولین اتصال", "limited": "حجم تمام شده", "expired": "منقضی شده", "disabled": "غیرفعال",
 		"files": "فایل‌های VPN", "user": "نام کاربری", "pass": "رمز", "showQR": "نمایش QR",
-		"filesHint": "فایل را دانلود کن و در برنامه‌ی WireGuard یا OpenVPN Connect وارد کن.",
+		"filesHint": "فایل را دانلود کن و در برنامه‌ی WireGuard، AmneziaWG (برای فایل‌های AmneziaWG) یا OpenVPN Connect وارد کن.",
 		"link":      "لینک اشتراک", "copyConfig": "کپی", "chart": "مصرف روزانه", "total": "مجموع", "down": "دانلود", "up": "آپلود",
 	},
 	"en": {
@@ -150,7 +150,7 @@ var texts = map[string]map[string]string{
 		"hold": "The time starts at your first connection", "days": "days", "left": "left", "ended": "ended",
 		"active": "Active", "on_hold": "Waiting for first use", "limited": "Traffic used up", "expired": "Expired", "disabled": "Disabled",
 		"files": "VPN files", "user": "Username", "pass": "Password", "showQR": "Show QR",
-		"filesHint": "Download the file and import it into the WireGuard or OpenVPN Connect app.",
+		"filesHint": "Download the file and import it into WireGuard, AmneziaWG (for AmneziaWG files) or OpenVPN Connect.",
 		"link":      "Subscription link", "copyConfig": "Copy", "chart": "Daily usage", "total": "Total", "down": "Download", "up": "Upload",
 	},
 }
@@ -237,7 +237,7 @@ func Render(w http.ResponseWriter, d Data) error {
 	}
 	for _, f := range d.Files {
 		it := fileItem{File: f}
-		if f.Kind == "wireguard" {
+		if f.Kind == "wireguard" || f.Kind == "amneziawg" {
 			if code, err := qr.Encode(f.Content, qr.M); err == nil {
 				code.Scale = 6
 				it.QR = template.URL("data:image/png;base64," + base64.StdEncoding.EncodeToString(code.PNG()))

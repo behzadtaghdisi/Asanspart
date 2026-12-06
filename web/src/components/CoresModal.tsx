@@ -44,10 +44,7 @@ export function CoresModal({ node, onClose }: { node: Node; onClose: () => void 
               )}
             </Group>
             <Text size="sm" c="dimmed" mt="xs">
-              {t(
-                'وایرگارد داخل خود برنامه‌ی نود است و نصب جدایی ندارد؛ فقط وقتی اینباند WireGuard به این نود بدهی روشن می‌شود. هر کاربر کلید و IP خودش را دارد و حجم، تاریخ، سرعت و تعداد دستگاه همزمانش کنترل می‌شود.',
-                'WireGuard is part of the node program and needs no install; it runs only when this node has a WireGuard inbound. Each user has their own key and address, with traffic, expiry, speed and concurrent-device limits enforced.',
-              )}
+              {t('داخلی؛ نصب نمی‌خواهد.', 'Built in; nothing to install.')}
             </Text>
           </Card>
 
@@ -133,10 +130,7 @@ export function CoresModal({ node, onClose }: { node: Node; onClose: () => void 
               </Alert>
             )}
             <Text size="sm" c="dimmed" mt="xs">
-              {t(
-                'OpenVPN فقط روی نودهایی نصب می‌شود که خودت بخواهی. بعد از نصب، اینباند OpenVPN را به نود بده. کاربر با نام کاربری و رمز خودش وصل می‌شود و فایل .ovpn را از صفحه‌ی اشتراکش می‌گیرد؛ حجم، تاریخ و تعداد دستگاه همزمان کنترل می‌شود.',
-                'OpenVPN is installed only on the nodes you choose. After installing, give the node an OpenVPN inbound. Users sign in with their username and password and get the .ovpn file from their subscription page; traffic, expiry and concurrent devices are enforced.',
-              )}
+              {t('بعد از نصب، اینباند OpenVPN را به نود بده.', 'After installing, give the node an OpenVPN inbound.')}
             </Text>
           </Card>
           <Alert color="blue" variant="light">

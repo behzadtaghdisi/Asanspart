@@ -4,6 +4,7 @@ import (
 	"context"
 	"encoding/json"
 	"errors"
+	"fmt"
 	"strings"
 	"sync"
 	"time"
@@ -40,6 +41,25 @@ type SubSettings struct {
 	// RequireHWID refuses users with a device limit when their app sends no
 	// device id (x-hwid). Off, such apps are let through uncounted.
 	RequireHWID bool `json:"requireHwid"`
+	// LinkPath is the path new subscription links use, such as "/sub" or
+	// "/" (https://domain/TOKEN, like Remnawave). Empty uses the panel's
+	// subPath from its config file.
+	LinkPath string `json:"linkPath"`
+	// ExtraPaths also serve subscriptions, so links of another panel (or an
+	// older path) keep working, such as "/api/sub".
+	ExtraPaths []string `json:"extraPaths"`
+}
+
+// CheckSubPath tells whether p can be a subscription path: "/" or a path
+// that starts with "/" and does not end with it.
+func CheckSubPath(p string) error {
+	if p == "/" {
+		return nil
+	}
+	if !strings.HasPrefix(p, "/") || strings.HasSuffix(p, "/") || strings.ContainsAny(p, "?#% \t") || strings.Contains(p, "//") || len(p) > 100 {
+		return errInvalid("linkPath", "invalid", fmt.Sprintf("%q must be \"/\" or start with \"/\", not end with \"/\" and have no spaces, ? or #", p))
+	}
+	return nil
 }
 
 // DefaultRemarkTemplate names configs when no template is set.
@@ -121,6 +141,29 @@ func (s *Service) SaveSubscriptionSettings(ctx context.Context, a *Actor, in Sub
 	if in.PageLang != "en" {
 		in.PageLang = "fa"
 	}
+	in.LinkPath = strings.TrimSpace(in.LinkPath)
+	if in.LinkPath != "" {
+		if err := CheckSubPath(in.LinkPath); err != nil {
+			return in, err
+		}
+	}
+	paths := in.ExtraPaths[:0:0]
+	seen := map[string]bool{}
+	for _, p := range in.ExtraPaths {
+		p = strings.TrimSpace(p)
+		if p == "" || seen[p] {
+			continue
+		}
+		if err := CheckSubPath(p); err != nil {
+			return in, errInvalid("extraPaths", "invalid", err.Error())
+		}
+		seen[p] = true
+		paths = append(paths, p)
+	}
+	if len(paths) > 10 {
+		return in, errInvalid("extraPaths", "too_many", "use at most 10 paths")
+	}
+	in.ExtraPaths = paths
 	b, _ := json.Marshal(in)
 	err := s.inTx(ctx, func(tx pgx.Tx) error {
 		if _, err := tx.Exec(ctx, `INSERT INTO settings (key, value, updated_at) VALUES ($1, $2, now())

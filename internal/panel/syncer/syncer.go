@@ -388,6 +388,10 @@ func (s *Syncer) NodeAction(ctx context.Context, nodeID int64, action string) er
 			return c.Restart(ctx, "xray")
 		case "restart-service":
 			return c.Restart(ctx, "service")
+		case "update":
+			// The node asks its server's updater to install the newest
+			// version; the node restarts on its own.
+			return c.Restart(ctx, "update")
 		case "stop":
 			return c.Stop(ctx)
 		case "openvpn-install", "openvpn-uninstall":

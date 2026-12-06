@@ -48,6 +48,10 @@ type Config struct {
 	PrivateKey string // base64
 	Subnet     netip.Prefix
 	MTU        int
+	// Obfs, when on, disguises the inbound as AmneziaWG does; only
+	// AmneziaWG clients can then connect. It is a value so Config stays
+	// comparable: a changed config restarts the server, an equal one not.
+	Obfs Obfs
 }
 
 // Peer is a user's WireGuard peer.
@@ -133,7 +137,15 @@ func Start(cfg Config, disp func() Dispatcher, log *slog.Logger) (*Server, error
 		Verbosef: func(string, ...any) {},
 		Errorf:   func(f string, a ...any) { log.Debug("wireguard", "tag", cfg.Tag, "msg", fmt.Sprintf(f, a...)) },
 	}
-	s.dev = device.NewDevice(tunDev, conn.NewDefaultBind(), logger)
+	var bind conn.Bind = conn.NewDefaultBind()
+	if cfg.Obfs.On() {
+		if err := cfg.Obfs.Validate(); err != nil {
+			tunDev.Close()
+			return nil, fmt.Errorf("WireGuard obfuscation: %w", err)
+		}
+		bind = WrapBind(bind, cfg.Obfs)
+	}
+	s.dev = device.NewDevice(tunDev, bind, logger)
 	if err := s.dev.IpcSet(fmt.Sprintf("private_key=%s\nlisten_port=%d\n", priv, cfg.Port)); err != nil {
 		s.dev.Close()
 		return nil, err

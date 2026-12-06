@@ -66,7 +66,9 @@ type Options struct {
 	SubListen        string
 	// PanelListen is the panel's own address.
 	PanelListen string
-	Logger      *slog.Logger
+	// Backup makes and restores backups; nil turns them off.
+	Backup BackupActions
+	Logger *slog.Logger
 }
 
 // NodeActions is what the syncer offers the API.
@@ -126,7 +128,7 @@ func (s *Server) Handler() http.Handler {
 			return
 		}
 		if path != s.base && !strings.HasPrefix(path, s.base+"/") {
-			if token, ok := s.subToken(path); ok {
+			if token, ok := s.subToken(r.Context(), path); ok {
 				s.subscription(w, r, token)
 				return
 			}
@@ -160,7 +162,7 @@ func (s *Server) SubscriptionHandler() http.Handler {
 			subpage.Font(w, r)
 			return
 		}
-		if token, ok := s.subToken(r.URL.Path); ok {
+		if token, ok := s.subToken(r.Context(), r.URL.Path); ok {
 			s.subscription(w, r, token)
 			return
 		}
@@ -282,6 +284,8 @@ func (s *Server) routes() {
 	s.assetRoutes()
 	s.outboundRoutes()
 	s.certificateRoutes()
+	s.migrateRoutes()
+	s.updateRoutes()
 	m.HandleFunc("GET /api/audit", s.authed(s.listAudit))
 	m.HandleFunc("POST /api/tools/parse-outbound", s.authed(s.parseOutbound))
 	m.HandleFunc("GET /api/dashboard", s.authed(func(r *http.Request, a *core.Actor) (any, error) {
@@ -317,6 +321,43 @@ func (s *Server) authed(h handler) http.HandlerFunc {
 			writeJSON(w, http.StatusOK, v)
 		}
 	}
+}
+
+// rawAuthed is authed for endpoints that write their own response, such as
+// file downloads. An error before anything is written is answered as JSON.
+func (s *Server) rawAuthed(h func(w http.ResponseWriter, r *http.Request, a *core.Actor) error) http.HandlerFunc {
+	return func(w http.ResponseWriter, r *http.Request) {
+		a, err := s.authenticate(r)
+		if err != nil {
+			s.writeError(w, r, err)
+			return
+		}
+		ctx := context.WithValue(r.Context(), ctxKey{}, a)
+		tw := &trackingWriter{ResponseWriter: w}
+		if err := h(tw, r.WithContext(ctx), a); err != nil {
+			if !tw.wrote {
+				s.writeError(w, r, err)
+				return
+			}
+			s.log.Error("response cut short", "path", r.URL.Path, "err", err)
+		}
+	}
+}
+
+// trackingWriter remembers whether anything was written.
+type trackingWriter struct {
+	http.ResponseWriter
+	wrote bool
+}
+
+func (t *trackingWriter) WriteHeader(code int) {
+	t.wrote = true
+	t.ResponseWriter.WriteHeader(code)
+}
+
+func (t *trackingWriter) Write(b []byte) (int, error) {
+	t.wrote = true
+	return t.ResponseWriter.Write(b)
 }
 
 func (s *Server) authenticate(r *http.Request) (*core.Actor, error) {

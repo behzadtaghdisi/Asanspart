@@ -190,10 +190,7 @@ function GeoFiles() {
             <Text fw={800}>{t('فایل‌های نود (geoip و geosite)', 'Node files (geoip and geosite)')}</Text>
           </Group>
           <Text size="xs" c="dimmed" mt={4} maw={680}>
-            {t(
-              'قانون‌هایی مثل geoip:ir یا geosite:category-ads به فایل geoip.dat و geosite.dat نیاز دارند. فایل را اینجا آپلود کن یا پنل خودش دانلود کند؛ به همه‌ی نودها فرستاده می‌شود و Xray با آن ری‌استارت می‌شود. روی نود در /var/lib/asanspart-node/assets ذخیره می‌شود.',
-              'Rules such as geoip:ir or geosite:category-ads need geoip.dat and geosite.dat. Upload them here or let the panel download them; every node receives them and Xray restarts. Nodes keep them in /var/lib/asanspart-node/assets.',
-            )}
+            {t('برای قانون‌های geoip و geosite لازم است و به همه‌ی نودها فرستاده می‌شود.', 'Needed by geoip and geosite rules; sent to every node.')}
           </Text>
         </div>
         {manage && (

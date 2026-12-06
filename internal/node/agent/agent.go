@@ -534,8 +534,26 @@ func (a *Agent) restart(w http.ResponseWriter, r *http.Request) {
 			time.Sleep(300 * time.Millisecond)
 			os.Exit(0) // systemd starts the service again (Restart=always)
 		}()
+	case "update":
+		// The installer's root-owned updater (asanspart-update.path) watches
+		// this file and installs the newest version, then restarts us.
+		const dir = "/var/lib/asanspart-update"
+		if st, err := os.Stat(dir); err != nil || !st.IsDir() {
+			writeJSON(w, http.StatusConflict, nodeapi.Error{Error: "the updater is not installed on this server; run the installer's update once"})
+			return
+		}
+		if err := os.WriteFile(dir+"/request", []byte("node\n"), 0o600); err != nil {
+			writeJSON(w, http.StatusInternalServerError, nodeapi.Error{Error: err.Error()})
+			return
+		}
+		a.mu.Lock()
+		a.collect()
+		a.save()
+		a.mu.Unlock()
+		a.log.Info("update requested by the panel")
+		writeJSON(w, http.StatusOK, map[string]string{})
 	default:
-		writeJSON(w, http.StatusBadRequest, nodeapi.Error{Error: "restart xray or service"})
+		writeJSON(w, http.StatusBadRequest, nodeapi.Error{Error: "restart xray or service, or update"})
 	}
 }
 

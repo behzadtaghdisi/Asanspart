@@ -22,6 +22,8 @@ import '@mantine/spotlight/styles.css';
 import {
   IconAffiliate,
   IconBolt,
+  IconBook2,
+  IconDatabaseExport,
   IconBrandTelegram,
   IconCategory,
   IconChevronDown,
@@ -151,6 +153,7 @@ export function AccentMenu() {
 export function useNavItems() {
   const { t } = useI18n();
   const can = useCan();
+  const isOwner = !!useMe().data?.account.isOwner;
   const sections: { title: string; items: Item[] }[] = [
     {
       title: t('نمای کلی', 'Overview'),
@@ -251,6 +254,20 @@ export function useNavItems() {
           to: '/bot',
           icon: (s) => <IconBrandTelegram size={s} />,
           label: t('ربات و API', 'Bot & API'),
+          show: can('api.tokens'),
+          tint: 'cyan',
+        },
+        {
+          to: '/backup',
+          icon: (s) => <IconDatabaseExport size={s} />,
+          label: t('نگه‌داری و بکاپ', 'Maintenance & backup'),
+          show: isOwner,
+          tint: 'orange',
+        },
+        {
+          to: '/api-docs',
+          icon: (s) => <IconBook2 size={s} />,
+          label: t('مستندات API', 'API reference'),
           show: can('api.tokens'),
           tint: 'cyan',
         },
@@ -455,7 +472,7 @@ export function Layout({ children }: { children: ReactNode }) {
         </Group>
       </AppShell.Header>
 
-      <AppShell.Navbar p="md">
+      <AppShell.Navbar p="md" pb={mobile ? 'calc(96px + env(safe-area-inset-bottom))' : 'md'}>
         <Box visibleFrom="md" px={6} pt={4} pb="md">
           <Brand />
         </Box>

@@ -172,7 +172,7 @@ h2 { font-size: 16px; margin: 0 0 12px; font-weight: 800; }
     <h2>{{index .T "files"}}</h2>
     <p class="hint">{{index .T "filesHint"}}</p>
     {{range .FileItems}}<div class="file">
-      <div class="cfg"><span class="proto">{{if eq .Kind "openvpn"}}OpenVPN{{else}}WireGuard{{end}}</span><span class="name">{{.Name}}</span><a class="btn ghost sm" href="{{.URL}}" download="{{.Name}}">{{index $.T "download"}}</a></div>
+      <div class="cfg"><span class="proto">{{if eq .Kind "openvpn"}}OpenVPN{{else if eq .Kind "amneziawg"}}AmneziaWG{{else}}WireGuard{{end}}</span><span class="name">{{.Name}}</span><a class="btn ghost sm" href="{{.URL}}" download="{{.Name}}">{{index $.T "download"}}</a></div>
       {{if .Username}}<div class="creds"><span>{{index $.T "user"}}: <code>{{.Username}}</code></span><button class="btn ghost sm" data-copy="{{.Username}}">{{index $.T "copyConfig"}}</button><span>{{index $.T "pass"}}: <code>{{.Password}}</code></span><button class="btn ghost sm" data-copy="{{.Password}}">{{index $.T "copyConfig"}}</button></div>{{end}}
       {{if .QR}}<details><summary>{{index $.T "showQR"}}</summary><img class="fileqr" src="{{.QR}}" alt="QR"></details>{{end}}
     </div>{{end}}

@@ -121,6 +121,13 @@ func parse(config []byte, forXray bool) (json.RawMessage, []Inbound, error) {
 			}
 			seen[in.Tag] = true
 		}
+		// Stricter checks run only when the panel saves a profile, so a
+		// node never refuses a config an older panel already sent it.
+		if !forXray {
+			if err := checkPanelHints(&in, raw); err != nil {
+				return nil, nil, fmt.Errorf("inbound %d: %v", i+1, err)
+			}
+		}
 		// The panel's own notes (client settings for links) stay in in.Raw
 		// but never reach Xray.
 		if forXray {
@@ -422,4 +429,35 @@ func WithClients(in *Inbound, clients []json.RawMessage) (json.RawMessage, error
 	settings["clients"], _ = json.Marshal(clients)
 	raw["settings"], _ = json.Marshal(settings)
 	return json.Marshal(raw)
+}
+
+// checkPanelHints checks the panel's own settings of an inbound ("_asp").
+func checkPanelHints(in *Inbound, raw object) error {
+	if !in.Managed() {
+		return nil
+	}
+	var hints struct {
+		Mult *float64 `json:"trafficMultiplier"`
+	}
+	if raw[PanelKey] != nil {
+		if err := json.Unmarshal(raw[PanelKey], &hints); err != nil {
+			return fmt.Errorf("inbound %s: _asp: %v", in.Tag, err)
+		}
+	}
+	if m := hints.Mult; m != nil && (*m < 0 || *m > MaxTrafficMultiplier) {
+		return fmt.Errorf("inbound %s: the traffic multiplier must be between 0 and %d", in.Tag, MaxTrafficMultiplier)
+	}
+	if in.Protocol == WireGuard {
+		if _, err := checkWGSubnet(in.WGSubnet); err != nil {
+			return fmt.Errorf("inbound %s: %v", in.Tag, err)
+		}
+		tmp := Inbound{Protocol: WireGuard}
+		tmp.Raw, _ = json.Marshal(raw)
+		if o := tmp.WGObfs(); o != nil {
+			if err := o.check(); err != nil {
+				return fmt.Errorf("inbound %s: obfuscation: %v", in.Tag, err)
+			}
+		}
+	}
+	return nil
 }

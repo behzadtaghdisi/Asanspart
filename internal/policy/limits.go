@@ -221,6 +221,13 @@ func Clamp(own Limits, parent Effective) Effective {
 	out.RequireGroup = orPtr(own.RequireGroup, p.RequireGroup)
 	out.PlansOnly = orPtr(own.PlansOnly, p.PlansOnly)
 
+	// A parent that stops its users when it runs out makes every account
+	// below it do the same: a sub-reseller cannot keep users running that
+	// its parent's rule would stop.
+	if p.OnExhaustion != nil && *p.OnExhaustion == ExhaustSuspendUsers {
+		out.OnExhaustion = p.OnExhaustion
+	}
+
 	out.Groups = intersect(own.Groups, p.Groups)
 	out.Plans = intersect(own.Plans, p.Plans)
 

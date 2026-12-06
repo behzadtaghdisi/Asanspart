@@ -70,3 +70,73 @@ func TestPanelKeepsItsKeys(t *testing.T) {
 		t.Fatalf("stored config: %s", s)
 	}
 }
+
+func TestTrafficMultiplierHint(t *testing.T) {
+	for raw, want := range map[string]float64{
+		`{"tag":"a"}`: 1,
+		`{"tag":"a","_asp":{"trafficMultiplier":2.5}}`: 2.5,
+		`{"tag":"a","_asp":{"trafficMultiplier":0}}`:   0,
+		`{"tag":"a","_asp":{"trafficMultiplier":-1}}`:  1,
+		`{"tag":"a","_asp":{"trafficMultiplier":500}}`: 1,
+	} {
+		in := Inbound{Raw: []byte(raw)}
+		if got := in.TrafficMultiplier(); got != want {
+			t.Errorf("%s: %v, want %v", raw, got, want)
+		}
+	}
+}
+
+func TestCheckWGSubnet(t *testing.T) {
+	for s, ok := range map[string]bool{
+		"10.112.0.0/12": true, "10.8.0.0/16": true, "100.64.0.0/10": true, "172.16.0.0/12": true,
+		"10.0.0.0/24": false, "10.0.0.5/16": false, "8.8.0.0/16": false, "fd00::/64": false, "x": false,
+	} {
+		if _, err := checkWGSubnet(s); (err == nil) != ok {
+			t.Errorf("%s: err %v, want ok=%v", s, err, ok)
+		}
+	}
+}
+
+func TestWGObfsHint(t *testing.T) {
+	in := Inbound{Protocol: WireGuard, Raw: []byte(`{"_asp":{"obfs":{"enabled":true,"jc":4,"jmin":40,"jmax":70,"s1":20,"s2":30,
+		"h1":1001,"h2":1002,"h3":1003,"h4":1004,"i":["<r 64>"]}}}`)}
+	o := in.WGObfs()
+	if o == nil || o.H4 != 1004 || o.I[0] != "<r 64>" || o.check() != nil {
+		t.Fatalf("obfs %+v", o)
+	}
+	if lines := o.ClientLines(); !strings.Contains(lines, "S1 = 20\n") || !strings.Contains(lines, "I1 = <r 64>\n") {
+		t.Fatalf("client lines %q", lines)
+	}
+	off := Inbound{Protocol: WireGuard, Raw: []byte(`{"_asp":{"obfs":{"enabled":false,"h1":5}}}`)}
+	if off.WGObfs() != nil {
+		t.Fatal("disabled obfs returned")
+	}
+	bad := &WGObfs{Enabled: true, S1: 10, S2: 66, H1: 5, H2: 6, H3: 7, H4: 8}
+	if bad.check() == nil {
+		t.Fatal("same handshake sizes accepted")
+	}
+	conf := WireGuardConf("priv", "10.0.0.2/32", "pub", "1.2.3.4:51820", 0, nil, o)
+	if !strings.Contains(conf, "MTU = 1420\nJc = 4\n") || !strings.Contains(conf, "\n\n[Peer]") {
+		t.Fatalf("conf:\n%s", conf)
+	}
+}
+
+// The panel refuses settings a node could not run; the node itself still
+// accepts what an older panel sent.
+func TestPanelHintsChecked(t *testing.T) {
+	cfg := `{"inbounds":[{"tag":"wg","port":51820,"protocol":"wireguard","settings":{"secretKey":"` + testWGKey + `"},
+		"_asp":{"subnet":"10.0.0.0/24"}}]}`
+	if _, _, err := ParseForPanel([]byte(cfg)); err == nil || !strings.Contains(err.Error(), "/16") {
+		t.Fatalf("small range accepted by the panel: %v", err)
+	}
+	if _, _, err := Parse([]byte(cfg)); err != nil {
+		t.Fatalf("the node refused a range it ran before: %v", err)
+	}
+	mult := `{"inbounds":[{"tag":"v","port":443,"protocol":"vless","settings":{},"_asp":{"trafficMultiplier":101}}]}`
+	if _, _, err := ParseForPanel([]byte(mult)); err == nil {
+		t.Fatal("multiplier 101 accepted")
+	}
+}
+
+// testWGKey is a WireGuard private key for tests.
+const testWGKey = "AQIDBAUGBwgJCgsMDQ4PEBESExQVFhcYGRobHB0eHyA="

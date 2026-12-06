@@ -82,6 +82,10 @@ export function LimitsEditor({ value, onChange, inheritLabel }: { value: Limits;
                 { value: 'block_new', label: t('فقط ساخت کاربر جدید ممنوع', 'Block new users only') },
                 { value: 'suspend_users', label: t('کاربرهایش هم قطع شوند', 'Also suspend its users') },
               ]}
+              description={t(
+                'با «قطع کاربرها»، کاربرهای همه‌ی زیرنماینده‌ها هم قطع می‌شوند و زیرنماینده نمی‌تواند خلافش را بگذارد.',
+                'With "suspend", users of every sub-reseller are suspended too; a sub-reseller cannot override it.',
+              )}
               value={value.onExhaustion ?? null}
               onChange={(v) => set({ onExhaustion: (v ?? undefined) as Limits['onExhaustion'] })}
             />

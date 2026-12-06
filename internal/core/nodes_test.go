@@ -248,6 +248,28 @@ func TestTrafficAccountingAndMaintenance(t *testing.T) {
 		x.NextPlanID != nil || x.PlanID == nil || *x.PlanID != plan.ID {
 		t.Fatalf("next plan %+v", x)
 	}
+	// A next plan set by hand: traffic and days only, other settings kept.
+	custom, err := e.s.CreateUser(e.ctx, e.owner, UserInput{Username: "custom", TrafficLimitBytes: gib, Days: 30, DeviceLimit: 3,
+		NextPlan: &CustomPlan{TrafficLimitBytes: 7 * gib, DurationDays: 10}})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if custom.NextPlan == nil || custom.NextPlan.TrafficLimitBytes != 7*gib {
+		t.Fatalf("custom next plan not saved: %+v", custom.NextPlan)
+	}
+	if _, err := e.s.CreateUser(e.ctx, e.owner, UserInput{Username: "both", TrafficLimitBytes: gib, Days: 30, NextPlanID: &plan.ID,
+		NextPlan: &CustomPlan{TrafficLimitBytes: gib}}); KindOf(err) != KindInvalid {
+		t.Fatalf("a ready and a custom next plan together: %v", err)
+	}
+	e.s.DB.Exec(e.ctx, "UPDATE users SET traffic_used_bytes = $2, status = 'limited' WHERE id = $1", custom.ID, gib) //nolint:errcheck
+	if err := e.s.Maintenance(e.ctx); err != nil {
+		t.Fatal(err)
+	}
+	if x, _ := e.s.GetUser(e.ctx, e.owner, custom.ID); x.Status != policy.StatusActive || x.TrafficLimitBytes != 7*gib ||
+		x.TrafficUsedBytes != 0 || x.NextPlan != nil || x.DeviceLimit != 3 || x.ExpireAt == nil {
+		t.Fatalf("custom next plan applied %+v", x)
+	}
+
 	// A second run changes nothing more.
 	if err := e.s.Maintenance(e.ctx); err != nil {
 		t.Fatal(err)

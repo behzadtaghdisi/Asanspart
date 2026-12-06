@@ -100,6 +100,8 @@ export interface User {
   speedUpMbps: number;
   planId?: number;
   nextPlanId?: number;
+  /** a next plan set by hand (traffic and days) instead of nextPlanId */
+  nextPlan?: { trafficLimitBytes: number; durationDays: number; startOnFirstUse?: boolean };
   allocatedBytes: number;
   resetCount: number;
   note: string;
@@ -228,6 +230,8 @@ export interface Host {
   alpn: string;
   fingerprint: string;
   allowInsecure: boolean;
+  /** '' keeps the inbound's security; 'tls' or 'none' override it. */
+  security: '' | 'tls' | 'none';
   enabled: boolean;
   sortOrder: number;
 }
@@ -320,6 +324,10 @@ export interface SubSettings {
   remarkPrefix: string;
   remarkTemplate: string;
   requireHwid?: boolean;
+  /** path of new subscription links; '' uses the config file's */
+  linkPath?: string;
+  /** more paths that also serve subscriptions */
+  extraPaths?: string[] | null;
 }
 
 export interface Dashboard {

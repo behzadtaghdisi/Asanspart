@@ -91,7 +91,7 @@ func (s *Server) me(r *http.Request, a *core.Actor) (any, error) {
 		SubBase  string        `json:"subBase,omitempty"`
 		Version  string        `json:"version"`
 		Branding core.Branding `json:"branding"`
-	}{v, a.Via, s.subPrefix, strings.TrimSuffix(s.opt.SubBaseURL, "/"), buildinfo.Version, brand}, nil
+	}{v, a.Via, s.linkPrefix(r.Context()), strings.TrimSuffix(s.opt.SubBaseURL, "/"), buildinfo.Version, brand}, nil
 }
 
 // --- own account -------------------------------------------------------------

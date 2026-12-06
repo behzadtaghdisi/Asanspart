@@ -471,7 +471,8 @@ func (s *Service) runResets(ctx context.Context, now time.Time) error {
 }
 
 func (s *Service) runNextPlans(ctx context.Context, now time.Time) error {
-	rows, err := s.DB.Query(ctx, `SELECT id FROM users WHERE enabled AND next_plan_id IS NOT NULL AND status IN ('expired', 'limited')`)
+	rows, err := s.DB.Query(ctx, `SELECT id FROM users WHERE enabled AND (next_plan_id IS NOT NULL OR next_plan IS NOT NULL)
+		AND status IN ('expired', 'limited')`)
 	if err != nil {
 		return err
 	}
@@ -488,12 +489,20 @@ func (s *Service) runNextPlans(ctx context.Context, now time.Time) error {
 	for _, id := range ids {
 		err := s.inTx(ctx, func(tx pgx.Tx) error {
 			u, err := s.getUser(ctx, tx, id, true)
-			if err != nil || u.NextPlanID == nil {
+			if err != nil || (u.NextPlanID == nil && u.NextPlan == nil) {
 				return err
 			}
-			plan, err := s.getPlan(ctx, tx, *u.NextPlanID)
-			if err != nil {
-				return err
+			var plan *Plan
+			if u.NextPlanID != nil {
+				if plan, err = s.getPlan(ctx, tx, *u.NextPlanID); err != nil {
+					return err
+				}
+			} else {
+				// A hand-made next plan changes traffic and days only.
+				c := u.NextPlan
+				plan = &Plan{TrafficLimitBytes: c.TrafficLimitBytes, DurationDays: c.DurationDays, StartOnFirstUse: c.StartOnFirstUse,
+					DeviceLimit: u.DeviceLimit, IPLimit: u.IPLimit, SpeedDownMbps: u.SpeedDownMbps, SpeedUpMbps: u.SpeedUpMbps,
+					ResetStrategy: u.ResetStrategy, ResetIntervalDays: u.ResetIntervalDays}
 			}
 			oc, err := s.loadContext(ctx, tx, u.OwnerID, true)
 			if err != nil {
@@ -516,7 +525,7 @@ func (s *Service) runNextPlans(ctx context.Context, now time.Time) error {
 			u.SpeedDownMbps, u.SpeedUpMbps = plan.SpeedDownMbps, plan.SpeedUpMbps
 			u.ResetStrategy, u.ResetIntervalDays = plan.ResetStrategy, plan.ResetIntervalDays
 			u.LastResetAt = &now
-			u.NextPlanID = nil
+			u.NextPlanID, u.NextPlan = nil, nil
 			u.ExpireAt, u.HoldDays = nil, 0
 			switch {
 			case plan.StartOnFirstUse:
@@ -529,13 +538,16 @@ func (s *Service) runNextPlans(ctx context.Context, now time.Time) error {
 				t := now.Add(time.Duration(plan.DurationDays) * 24 * time.Hour)
 				u.ExpireAt = &t
 			}
-			if _, err := tx.Exec(ctx, "UPDATE users SET plan_id = $2 WHERE id = $1", u.ID, plan.ID); err != nil {
-				return err
+			if plan.ID != 0 {
+				if _, err := tx.Exec(ctx, "UPDATE users SET plan_id = $2 WHERE id = $1", u.ID, plan.ID); err != nil {
+					return err
+				}
 			}
 			if err := s.saveUser(ctx, tx, u, now); err != nil {
 				return err
 			}
-			return audit(ctx, tx, nil, "user.next-plan", "user", u.ID, u.Username, map[string]any{"planId": plan.ID})
+			return audit(ctx, tx, nil, "user.next-plan", "user", u.ID, u.Username, map[string]any{"planId": plan.ID,
+				"trafficBytes": plan.TrafficLimitBytes, "days": plan.DurationDays})
 		})
 		if err != nil {
 			return err

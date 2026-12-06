@@ -18,6 +18,7 @@ import (
 	"github.com/jackc/pgx/v5/pgxpool"
 
 	"github.com/behzadtaghdisi/asanspart/internal/auth"
+	"github.com/behzadtaghdisi/asanspart/internal/backup"
 	"github.com/behzadtaghdisi/asanspart/internal/buildinfo"
 	"github.com/behzadtaghdisi/asanspart/internal/config"
 	"github.com/behzadtaghdisi/asanspart/internal/core"
@@ -135,6 +136,119 @@ func openService(ctx context.Context, path string) (*config.Panel, *pgxpool.Pool
 	return c, pool, svc, nil
 }
 
+// backupActions makes and restores backups for the API: a restore also puts
+// the backup's secret key into the config file, since the database's
+// secrets are sealed with it.
+type backupActions struct {
+	pool *pgxpool.Pool
+	cfg  *config.Panel
+	path string
+}
+
+func (b backupActions) Export(ctx context.Context, w io.Writer) error {
+	_, err := backup.Export(ctx, b.pool, b.cfg.SecretKey, buildinfo.Version, w)
+	return err
+}
+
+func (b backupActions) Restore(ctx context.Context, r io.Reader) (*backup.Meta, error) {
+	return restoreInto(ctx, b.pool, b.cfg, b.path, r)
+}
+
+// restoreInto restores a backup and switches the config to its key.
+func restoreInto(ctx context.Context, pool *pgxpool.Pool, c *config.Panel, path string, r io.Reader) (*backup.Meta, error) {
+	f, err := backup.Read(r)
+	if err != nil {
+		return nil, err
+	}
+	if f.SecretKey != "" {
+		next := *c
+		next.SecretKey = f.SecretKey
+		if _, err := next.Key(); err != nil {
+			return nil, fmt.Errorf("the backup's secret key is not valid: %w", err)
+		}
+	}
+	meta, err := backup.Restore(ctx, pool, f)
+	if err != nil {
+		return nil, err
+	}
+	if meta.SecretKey != "" && meta.SecretKey != c.SecretKey {
+		c.SecretKey = meta.SecretKey
+		if err := c.Save(path); err != nil {
+			return meta, fmt.Errorf("the data is restored, but the secret key could not be written to %s: %w; "+
+				"set \"secretKey\": %q there by hand", path, err, meta.SecretKey)
+		}
+	}
+	return meta, nil
+}
+
+func panelBackup(args []string, stdout io.Writer) error {
+	fs := flag.NewFlagSet("panel backup", flag.ContinueOnError)
+	path := fs.String("config", config.DefaultPath, "configuration file")
+	out := fs.String("out", "", "backup file to write (default: asanspart-backup-DATE.json.gz)")
+	if err := fs.Parse(args); err != nil {
+		return err
+	}
+	ctx := context.Background()
+	c, pool, _, err := openService(ctx, *path)
+	if err != nil {
+		return err
+	}
+	defer pool.Close()
+	name := *out
+	if name == "" {
+		name = "asanspart-backup-" + time.Now().Format("2006-01-02-1504") + ".json.gz"
+	}
+	f, err := os.OpenFile(name, os.O_CREATE|os.O_WRONLY|os.O_TRUNC, 0o600)
+	if err != nil {
+		return err
+	}
+	meta, err := backup.Export(ctx, pool, c.SecretKey, buildinfo.Version, f)
+	if cerr := f.Close(); err == nil {
+		err = cerr
+	}
+	if err != nil {
+		os.Remove(name) //nolint:errcheck
+		return err
+	}
+	fmt.Fprintf(stdout, "Wrote %s (%d users, %d accounts, %d nodes).\n", name, meta.Rows["users"], meta.Rows["admins"], meta.Rows["nodes"])
+	fmt.Fprintln(stdout, "It holds the panel's secret key and every user's secrets: keep it safe.")
+	return nil
+}
+
+func panelRestore(args []string, stdout io.Writer) error {
+	fs := flag.NewFlagSet("panel restore", flag.ContinueOnError)
+	path := fs.String("config", config.DefaultPath, "configuration file")
+	in := fs.String("in", "", "backup file to restore")
+	yes := fs.Bool("yes", false, "do not ask; everything in this panel is replaced")
+	if err := fs.Parse(args); err != nil {
+		return err
+	}
+	if *in == "" {
+		return errors.New("usage: asanspart panel restore -in FILE [-yes]")
+	}
+	if !*yes {
+		return errors.New("everything in this panel will be replaced by the backup; run again with -yes")
+	}
+	ctx := context.Background()
+	c, pool, _, err := openService(ctx, *path)
+	if err != nil {
+		return err
+	}
+	defer pool.Close()
+	f, err := os.Open(*in)
+	if err != nil {
+		return err
+	}
+	defer f.Close()
+	meta, err := restoreInto(ctx, pool, c, *path, f)
+	if err != nil {
+		return err
+	}
+	fmt.Fprintf(stdout, "Restored the backup of %s (%d users).\nRestart the panel: systemctl restart asanspart\n",
+		meta.CreatedAt.Format("2006-01-02 15:04"), meta.Rows["users"])
+	return nil
+}
+
 func panelRun(args []string) error {
 	fs := flag.NewFlagSet("panel run", flag.ContinueOnError)
 	path := fs.String("config", config.DefaultPath, "configuration file")
@@ -180,7 +294,8 @@ func panelRun(args []string) error {
 	tlsOn := c.TLSCert != "" || c.ACMEDomain != "" || panelStoreTLS
 	server := api.New(svc, api.Options{BasePath: c.BasePath, TrustProxy: c.TrustProxy, SubPath: c.SubPath,
 		SubTitle: c.SubTitle, SubBaseURL: c.SubBaseURL, SubPathAliases: c.SubPathAliases, Nodes: sync, Logger: log,
-		Certs: certActions{certMgr, certSrc}, PanelTLS: tlsOn, SubTLS: subStoreTLS, SubListen: c.SubListen,
+		Backup: backupActions{pool: pool, cfg: c, path: *path},
+		Certs:  certActions{certMgr, certSrc}, PanelTLS: tlsOn, SubTLS: subStoreTLS, SubListen: c.SubListen,
 		PanelListen: c.Listen})
 	newServer := func(addr string, h http.Handler) *http.Server {
 		return &http.Server{

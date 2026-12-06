@@ -38,7 +38,10 @@ export interface UserFormValues {
   resetStrategy: string;
   resetIntervalDays: number;
   groupIds: string[];
+  /** a plan id, 'custom' for a hand-made next plan, or null */
   nextPlanId: string | null;
+  nextTrafficBytes: number;
+  nextDays: number;
   note: string;
   tags: string[];
   telegramId: string;
@@ -66,7 +69,9 @@ export function initialValues(u?: User): UserFormValues {
     resetStrategy: u?.resetStrategy ?? 'never',
     resetIntervalDays: u?.resetIntervalDays ?? 30,
     groupIds: (u?.groupIds ?? []).map(String),
-    nextPlanId: u?.nextPlanId ? String(u.nextPlanId) : null,
+    nextPlanId: u?.nextPlanId ? String(u.nextPlanId) : u?.nextPlan ? 'custom' : null,
+    nextTrafficBytes: u?.nextPlan?.trafficLimitBytes ?? 30 * GB,
+    nextDays: u?.nextPlan?.durationDays ?? 30,
     note: u?.note ?? '',
     tags: u?.tags ?? [],
     telegramId: u?.telegramId ? String(u.telegramId) : '',
@@ -76,6 +81,13 @@ export function initialValues(u?: User): UserFormValues {
     first: 1,
     count: 10,
   };
+}
+
+/** nextPlanFields is the next plan part of a create or update body. */
+function nextPlanFields(v: UserFormValues) {
+  if (v.nextPlanId === 'custom')
+    return { nextPlanId: null, nextPlan: { trafficLimitBytes: v.nextTrafficBytes, durationDays: v.nextDays } };
+  return { nextPlanId: v.nextPlanId ? Number(v.nextPlanId) : null, nextPlan: null };
 }
 
 /** createBody turns the form into the API's create input. */
@@ -92,7 +104,7 @@ export function createBody(v: UserFormValues, batch: boolean) {
     resetStrategy: v.resetStrategy,
     resetIntervalDays: v.resetStrategy === 'every_n_days' ? v.resetIntervalDays : 0,
     groupIds: v.groupIds.map(Number),
-    nextPlanId: v.nextPlanId ? Number(v.nextPlanId) : null,
+    ...nextPlanFields(v),
     note: v.note,
     tags: v.tags,
     telegramId: v.telegramId ? Number(v.telegramId) : null,
@@ -116,7 +128,7 @@ export function patchBody(v: UserFormValues, u: User) {
     resetStrategy: v.resetStrategy,
     resetIntervalDays: v.resetStrategy === 'every_n_days' ? v.resetIntervalDays : 0,
     groupIds: v.groupIds.map(Number),
-    nextPlanId: v.nextPlanId ? Number(v.nextPlanId) : null,
+    ...nextPlanFields(v),
     note: v.note,
     tags: v.tags,
     telegramId: v.telegramId ? Number(v.telegramId) : null,
@@ -384,15 +396,26 @@ export function UserForm({
                     />
                   )}
                 </Group>
-                {can('plans.view') && (
-                  <Select
-                    label={t('پلن بعدی', 'Next plan')}
-                    description={t('وقتی مدت یا حجم تمام شد، خودکار به این پلن می‌رود', 'Switch to this plan automatically when time or traffic runs out')}
-                    data={planOptions}
-                    value={v.nextPlanId}
-                    onChange={(x) => set('nextPlanId', x)}
-                    clearable
-                  />
+                <Select
+                  label={t('پلن بعدی', 'Next plan')}
+                  description={t('وقتی مدت یا حجم تمام شد، خودکار فعال می‌شود', 'Starts automatically when time or traffic runs out')}
+                  placeholder={t('ندارد', 'None')}
+                  data={[{ value: 'custom', label: t('دلخواه (حجم و روز)', 'Custom (traffic and days)') }, ...(can('plans.view') ? planOptions : [])]}
+                  value={v.nextPlanId}
+                  onChange={(x) => set('nextPlanId', x)}
+                  clearable
+                  error={fe('nextPlan') || fe('nextPlanId')}
+                />
+                {v.nextPlanId === 'custom' && (
+                  <Group grow align="flex-start">
+                    <GBInput label={t('حجم پلن بعدی (گیگ)', 'Next plan traffic (GB)')} value={v.nextTrafficBytes} onChange={(x) => set('nextTrafficBytes', x)} />
+                    <NumberInput
+                      label={t('روزهای پلن بعدی', 'Next plan days')}
+                      min={0}
+                      value={v.nextDays}
+                      onChange={(x) => set('nextDays', Number(x) || 0)}
+                    />
+                  </Group>
                 )}
               </Stack>
             </Accordion.Panel>

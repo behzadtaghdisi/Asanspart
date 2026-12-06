@@ -315,3 +315,38 @@ asnode1.  +  base64( { پورت API ، اثرانگشت SHA-256 گواهی ، ر
 - «حساب من ← برند»: نماینده لوگو (PNG، JPG، WebP یا SVG تا ۳۰۰ کیلوبایت) و نام برند خودش را می‌گذارد. پنل خودش، زیرنماینده‌هایش و صفحه و عنوان اشتراک کاربرهایش همان را نشان می‌دهند.
 - هنگام ساخت کاربر می‌توانی برچسب بگذاری (اختیاری؛ برچسب‌های قبلی پیشنهاد می‌شوند) و در لیست کاربرها بر اساس برچسب فیلتر کنی.
 - در جست‌وجوی کاربرها نام کاربری، یادداشت، برچسب، **لینک اشتراک** یا **لینک کانفیگ** (vless/trojan/…) را بچسبان.
+
+
+## منوی مدیریت روی سرور (`asp`)
+
+بعد از نصب، دستور `asp` منوی پنل و نود را باز می‌کند (بدون نیاز به اینترنت). همه‌ی گزینه‌ها مستقیم هم کار می‌کنند:
+
+```bash
+asp status                 # وضعیت و آدرس پنل
+asp password               # رمز جدید برای حساب مالک (پیش‌فرض admin)
+asp password reza --disable-2fa   # رمز جدید و خاموش کردن ورود دومرحله‌ای
+asp restart                # ری‌استارت پنل و نود
+asp logs                   # لاگ زنده
+asp backup /root/b.json.gz # بکاپ کامل
+asp restore /root/b.json.gz
+asp update                 # آخرین نسخه
+```
+
+## به‌روزرسانی از داخل پنل
+
+نصب‌کننده سرویس کوچک `asanspart-update.path` را (با دسترسی root) می‌سازد. پنل فقط یک فایل درخواست در `/var/lib/asanspart-update/` می‌نویسد و این سرویس به‌روزرسانی را انجام می‌دهد؛ خود پنل هیچ‌وقت root نیست. روی سرورهایی که قبلاً نصب شده‌اند، یک بار `update` نصب‌کننده (یا `asp update`) را بزن تا این سرویس اضافه شود. سرور باید به GitHub دسترسی داشته باشد.
+
+## انتقال از Remnawave و برگشت
+
+در پنل: «نگه‌داری و بکاپ». روی سرور Remnawave:
+
+```bash
+bash <(curl -fsSL https://raw.githubusercontent.com/behzadtaghdisi/Asanspart/main/scripts/remnawave-export.sh)
+```
+
+فایل `remnawave-export.json` را در پنل بده. توکن اشتراک، UUID و رمزها حفظ می‌شوند؛ با گزینه‌ی «مسیر لینک» مسیر Remnawave هم تنظیم می‌شود و کافی است دامنه‌ی اشتراک را به سرور جدید ببری. برای برگشت، فایل SQL را از همان صفحه بگیر و روی سرور Remnawave اجرا کن:
+
+```bash
+docker exec -i remnawave-db psql -U postgres -d postgres -v ON_ERROR_STOP=1 < asanspart-to-remnawave-*.sql
+cd /opt/remnawave && docker compose restart
+```

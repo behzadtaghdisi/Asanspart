@@ -15,6 +15,9 @@ PANEL_DATA="/var/lib/asanspart"
 NODE_DATA="/var/lib/asanspart-node"
 UNIT_DIR="/etc/systemd/system"
 SERVICE_USER="asanspart"
+LIB_DIR="/usr/local/lib/asanspart"
+MENU_BIN="/usr/local/bin/asp"
+UPDATE_DIR="/var/lib/asanspart-update"
 
 # --- output ------------------------------------------------------------------
 if [[ -t 1 ]]; then
@@ -35,13 +38,19 @@ Asanspart installer
 
 Usage: install.sh [command] [options]
 
-Commands (with no command, a menu asks):
+Commands (with no command, a menu asks; after installing, "asp" opens it):
   panel                 install the panel
   node                  install a node on this server
   update [panel|node]   install the newest version and restart (default: both)
   uninstall panel|node|all
                         remove a service (its data stays unless --purge)
   status                show what is installed and running
+  password [NAME]       set a new password for a panel account (default: the
+                        owner); --disable-2fa also turns off two-step sign-in
+  restart [panel|node]  restart the services
+  logs [panel|node]     follow the service log
+  backup [FILE]         write a full panel backup
+  restore FILE          replace the panel with a backup (asks first)
 
 Options for everything:
   --version TAG      install this release, such as v0.2.0 (default: the latest)
@@ -79,14 +88,16 @@ EOF
 }
 
 # --- arguments ---------------------------------------------------------------
-CMD=""; TARGET=""; VERSION=""; BINARY=""; URL=""; NO_SERVICE=0; YES=0
+CMD=""; TARGET=""; VERSION=""; BINARY=""; URL=""; NO_SERVICE=0; YES=0; FROM_REQUEST=0; NO_2FA=0
 DOMAIN=""; EMAIL=""; PORT=""; MODE=""; SUB_PORT=""; DB_URL=""; OWNER=""; OWNER_PW=""
 PANEL_IP=""; API_PORT=""; PURGE=0; PUBLIC_IP=""; NO_GEO=0; SETUP=""
 
 while (($#)); do
   case "$1" in
-    panel|node|all|update|uninstall|status)
+    panel|node|all|both|update|uninstall|status|password|restart|logs|backup|restore|menu)
       if [[ -z "$CMD" ]]; then CMD="$1"; elif [[ -z "$TARGET" ]]; then TARGET="$1"; else die "unexpected: $1"; fi ;;
+    --from-request) FROM_REQUEST=1; YES=1 ;;
+    --disable-2fa) NO_2FA=1 ;;
     --no-geo) NO_GEO=1 ;;
     --setup) SETUP="${2:?}"; shift ;;
     --version) VERSION="${2:?}"; shift ;;
@@ -108,7 +119,10 @@ while (($#)); do
     --api-port) API_PORT="${2:?}"; shift ;;
     --purge) PURGE=1 ;;
     -h|--help) usage; exit 0 ;;
-    *) die "unknown option: $1 (try --help)" ;;
+    -*) die "unknown option: $1 (try --help)" ;;
+    *)
+      if [[ "$CMD" =~ ^(password|backup|restore)$ && -z "$TARGET" ]]; then TARGET="$1"
+      else die "unknown option: $1 (try --help)"; fi ;;
   esac
   shift
 done
@@ -207,6 +221,63 @@ install_binary() {
   install -m 0755 "$file" "$BIN.new"
   mv -f "$BIN.new" "$BIN"
   ok "installed $BIN ($("$BIN" version 2>/dev/null | head -1))"
+  install_tools
+}
+
+# install_tools keeps a copy of this installer on the server, so "asp" opens
+# the menu without downloading anything, and sets up the updater the panel
+# uses: the panel (or a node) writes a request file and a root-owned systemd
+# unit runs "update" from here. The panel itself never runs as root.
+install_tools() {
+  mkdir -p "$LIB_DIR"
+  local self="${BASH_SOURCE[0]:-$0}"
+  if [[ -f "$self" && -r "$self" && "$self" != /dev/* && "$self" != /proc/* ]]; then
+    [[ "$(readlink -f "$self")" == "$LIB_DIR/install.sh" ]] || install -m 0755 "$self" "$LIB_DIR/install.sh"
+  else
+    if fetch "https://raw.githubusercontent.com/$REPO/main/install.sh" "$LIB_DIR/install.sh.new" 2>/dev/null; then
+      install -m 0755 "$LIB_DIR/install.sh.new" "$LIB_DIR/install.sh"
+    fi
+    rm -f "$LIB_DIR/install.sh.new"
+  fi
+  if [[ ! -f "$LIB_DIR/install.sh" ]]; then
+    warn "could not keep a copy of the installer; \"asp\" and updates from the panel are off"
+    return 0
+  fi
+  printf '#!/usr/bin/env bash\nexec bash %s/install.sh "$@"\n' "$LIB_DIR" >"$MENU_BIN"
+  chmod 0755 "$MENU_BIN"
+
+  mkdir -p "$UPDATE_DIR"
+  if id "$SERVICE_USER" >/dev/null 2>&1; then
+    chown "root:$SERVICE_USER" "$UPDATE_DIR"; chmod 0770 "$UPDATE_DIR"
+  else
+    chmod 0700 "$UPDATE_DIR"
+  fi
+  systemd_ok || return 0
+  printf '%s\n' "[Unit]" "Description=Asanspart update requested from the panel" "" \
+    "[Service]" "Type=oneshot" "ExecStart=/bin/bash $LIB_DIR/install.sh update --from-request" \
+    >"$UNIT_DIR/asanspart-update.service"
+  printf '%s\n' "[Unit]" "Description=Watch for Asanspart update requests" "" \
+    "[Path]" "PathChanged=$UPDATE_DIR/request" "Unit=asanspart-update.service" "" \
+    "[Install]" "WantedBy=multi-user.target" \
+    >"$UNIT_DIR/asanspart-update.path"
+  systemctl daemon-reload
+  systemctl enable --now asanspart-update.path >/dev/null 2>&1 || warn "could not start the update watcher"
+}
+
+# read_request takes what the panel asked for ("panel v0.3.0", "node", …)
+# from the request file, accepting only known words.
+read_request() {
+  local f="$UPDATE_DIR/request" what="" ver=""
+  [[ -f "$f" ]] || die "no update request"
+  read -r what ver <"$f" || true
+  rm -f "$f"
+  [[ "$what" =~ ^(panel|node|both)$ ]] || die "bad update request: $what"
+  if [[ -n "$ver" && "$ver" != latest ]]; then
+    [[ "$ver" =~ ^v[0-9]+(\.[0-9]+){1,2}(-[A-Za-z0-9.]+)?$ ]] || die "bad version: $ver"
+    VERSION="$ver"
+  fi
+  TARGET="$what"
+  return 0
 }
 
 # --- systemd -----------------------------------------------------------------
@@ -553,8 +624,21 @@ fetch_geo() {
 }
 
 # --- update and uninstall ----------------------------------------------------
+# update_result writes the outcome of an update the panel asked for, for the
+# panel to show.
+update_result() {
+  printf '%s %s %s\n' "$1" "$(date -u +%FT%TZ)" "${2:-}" >"$UPDATE_DIR/last"
+  if id "$SERVICE_USER" >/dev/null 2>&1; then chown "root:$SERVICE_USER" "$UPDATE_DIR/last" "$UPDATE_DIR/last.log" 2>/dev/null || true; fi
+  chmod 0640 "$UPDATE_DIR/last" "$UPDATE_DIR/last.log" 2>/dev/null || true
+}
+
 do_update() {
   [[ -x "$BIN" ]] || die "nothing is installed (no $BIN)"
+  if [[ $FROM_REQUEST -eq 1 ]]; then
+    read_request
+    exec > >(tee "$UPDATE_DIR/last.log") 2>&1
+    trap 'update_result failed; die "the update stopped at line $LINENO (command: $BASH_COMMAND)"' ERR
+  fi
   case "${TARGET:-both}" in
     panel|node|both|all) ;;
     *) die "update what? panel or node" ;;
@@ -567,7 +651,89 @@ do_update() {
     done
   fi
   [[ "${TARGET:-both}" != panel && -d "$NODE_DATA" ]] && fetch_geo
-  ok "updated to $("$BIN" version 2>/dev/null | awk '{print $2}')"
+  local v; v="$("$BIN" version 2>/dev/null | awk '{print $2}')"
+  ok "updated to $v"
+  [[ $FROM_REQUEST -eq 1 ]] && update_result ok "$v"
+  return 0
+}
+
+# --- everyday tools ----------------------------------------------------------
+need_panel() { [[ -f "$PANEL_CONF" && -x "$BIN" ]] || die "the panel is not installed on this server"; }
+# as_service runs the program as the panel's user, which owns its files.
+as_service() {
+  if id "$SERVICE_USER" >/dev/null 2>&1 && have runuser; then runuser -u "$SERVICE_USER" -- "$@"; else "$@"; fi
+}
+
+do_password() {
+  need_panel
+  local name="${TARGET:-}"
+  if [[ -z "$name" ]]; then
+    ask "Account name (نام حساب)" "${OWNER:-admin}"
+    name="$REPLY"
+  fi
+  [[ -n "$name" ]] || die "give the account name"
+  if [[ $NO_2FA -eq 0 && -n "$TTY" ]]; then
+    ask "Also turn off two-step sign-in (2FA)? yes/no" "no"
+    [[ "$REPLY" == yes || "$REPLY" == y ]] && NO_2FA=1
+  fi
+  local flags=(-config "$PANEL_CONF" -username "$name")
+  [[ $NO_2FA -eq 1 ]] && flags+=(-disable-2fa)
+  local out
+  if ! out="$(as_service "$BIN" admin reset-password "${flags[@]}" 2>&1)"; then
+    die "$out
+  The owner is the account chosen at install (default: admin)."
+  fi
+  ok "$out"
+  say "  $("$BIN" panel url -config "$PANEL_CONF" -host "$(public_ip)" 2>/dev/null || true)"
+}
+
+do_restart() {
+  systemd_ok || die "no systemd here"
+  local s done=0
+  for s in asanspart asanspart-node; do
+    [[ "${TARGET:-}" == panel && $s != asanspart ]] && continue
+    [[ "${TARGET:-}" == node && $s != asanspart-node ]] && continue
+    if [[ -f "$UNIT_DIR/$s.service" ]]; then systemctl restart "$s"; ok "restarted $s"; done=1; fi
+  done
+  [[ $done -eq 1 ]] || die "nothing to restart"
+}
+
+do_logs() {
+  local s=asanspart
+  if [[ "${TARGET:-}" == node || ! -f "$UNIT_DIR/asanspart.service" ]]; then s=asanspart-node; fi
+  [[ -f "$UNIT_DIR/$s.service" ]] || die "nothing is installed"
+  journalctl -u "$s" -n 100 -f --no-pager
+}
+
+do_backup() {
+  need_panel
+  local out="${TARGET:-/root/asanspart-backup-$(date +%F-%H%M).json.gz}"
+  local tmp; tmp="$(mktemp -d)"; chmod 0777 "$tmp"
+  as_service "$BIN" panel backup -config "$PANEL_CONF" -out "$tmp/backup.json.gz"
+  install -m 0600 "$tmp/backup.json.gz" "$out"
+  rm -rf "$tmp"
+  ok "backup written: $out"
+}
+
+do_restore() {
+  need_panel
+  local f="${TARGET:-}"
+  if [[ -z "$f" ]]; then ask "Backup file" ""; f="$REPLY"; fi
+  [[ -f "$f" ]] || die "file not found: $f"
+  if [[ $YES -eq 0 ]]; then
+    ask "Everything in this panel is replaced by $f. Type yes" "no"
+    [[ "$REPLY" == yes ]] || die "cancelled"
+  fi
+  local tmp; tmp="$(mktemp -d)"; chmod 0755 "$tmp"
+  install -m 0644 "$f" "$tmp/backup"
+  if systemd_ok; then systemctl stop asanspart 2>/dev/null || true; fi
+  if ! as_service "$BIN" panel restore -config "$PANEL_CONF" -in "$tmp/backup" -yes; then
+    rm -rf "$tmp"
+    if systemd_ok; then systemctl start asanspart || true; fi
+    die "restore failed"
+  fi
+  rm -rf "$tmp"
+  if systemd_ok; then systemctl start asanspart && ok "the panel is running with the backup"; fi
 }
 
 remove_service() { # remove_service NAME
@@ -646,21 +812,32 @@ do_status() {
 if [[ -z "$CMD" ]]; then
   [[ -n "$TTY" ]] || die "say what to do: panel, node, update, uninstall or status (try --help)"
   say ""
-  say "${B}Asanspart${N}"
-  say "  1) نصب پنل          Install the panel"
-  say "  2) نصب نود          Install a node"
-  say "  3) به‌روزرسانی       Update"
-  say "  4) حذف پنل          Remove the panel"
-  say "  5) حذف نود          Remove the node"
-  say "  6) وضعیت            Status"
-  ask "Choose" "1"
+  say "${B}Asanspart${N}  ${D}$([[ -x "$BIN" ]] && "$BIN" version 2>/dev/null | head -1)${N}"
+  say "   1) نصب پنل                     Install the panel"
+  say "   2) نصب نود                     Install a node"
+  say "   3) به‌روزرسانی                  Update"
+  say "   4) وضعیت و آدرس پنل             Status and panel address"
+  say "   5) رمز جدید / خاموش کردن 2FA     New password / turn off 2FA"
+  say "   6) ری‌استارت                    Restart"
+  say "   7) لاگ                         Logs"
+  say "   8) بکاپ                        Backup"
+  say "   9) بازگردانی بکاپ               Restore a backup"
+  say "  10) حذف پنل                     Remove the panel"
+  say "  11) حذف نود                     Remove the node"
+  def=1; [[ -x "$BIN" ]] && def=4
+  ask "Choose" "$def"
   case "$REPLY" in
     1) CMD=panel ;;
     2) CMD=node ;;
     3) CMD=update ;;
-    4) CMD=uninstall; TARGET=panel ;;
-    5) CMD=uninstall; TARGET=node ;;
-    6) CMD=status ;;
+    4) CMD=status ;;
+    5) CMD=password ;;
+    6) CMD=restart ;;
+    7) CMD=logs ;;
+    8) CMD=backup ;;
+    9) CMD=restore ;;
+    10) CMD=uninstall; TARGET=panel ;;
+    11) CMD=uninstall; TARGET=node ;;
     *) die "unknown choice: $REPLY" ;;
   esac
 fi
@@ -671,5 +848,11 @@ case "$CMD" in
   update) do_update ;;
   uninstall) do_uninstall ;;
   status) do_status ;;
-  all) die "use: uninstall all" ;;
+  password) do_password ;;
+  restart) do_restart ;;
+  logs) do_logs ;;
+  backup) do_backup ;;
+  restore) do_restore ;;
+  menu) exec bash "$LIB_DIR/install.sh" ;;
+  all|both) die "use: uninstall all" ;;
 esac

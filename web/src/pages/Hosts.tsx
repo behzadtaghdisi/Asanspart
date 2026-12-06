@@ -1,6 +1,6 @@
 import { Badge, Button, Card, Group, Modal, NumberInput, ScrollArea, Select, SimpleGrid, Skeleton, Stack, Switch, Table, Text, TextInput } from '@mantine/core';
 import { modals } from '@mantine/modals';
-import { IconEdit, IconPlus, IconTrash, IconWorldWww } from '@tabler/icons-react';
+import { IconArrowDown, IconArrowUp, IconEdit, IconLock, IconPlus, IconTrash, IconWorldWww } from '@tabler/icons-react';
 import { useQuery } from '@tanstack/react-query';
 import { useState } from 'react';
 import { Empty, PageHeader } from '../components/ui';
@@ -22,6 +22,19 @@ export default function Hosts() {
   const [filter, setFilter] = useState<string | null>(null);
   const [edit, setEdit] = useState<Host | 'new' | null>(null);
   const remove = useAction((id: number) => del(`/hosts/${id}`), { invalidate: ['hosts'], success: t('حذف شد', 'Deleted') });
+  const order = useAction((ids: number[]) => post('/hosts/order', { ids }), { invalidate: ['hosts'] });
+  // move swaps a host with its neighbour among the hosts shown (the same
+  // inbound when filtered) and saves the whole order.
+  const move = (h: Host, dir: -1 | 1) => {
+    const all = (q.data ?? []).map((x) => x.id);
+    const k = rows.findIndex((x) => x.id === h.id);
+    const other = rows[k + dir];
+    if (!other) return;
+    const a = all.indexOf(h.id);
+    const b = all.indexOf(other.id);
+    [all[a], all[b]] = [all[b], all[a]];
+    order.mutate(all);
+  };
   const rows = (q.data ?? []).filter((h) => !filter || String(h.inboundId) === filter);
   const inb = (id: number) => inbounds.data?.find((x) => x.id === id);
 
@@ -52,12 +65,6 @@ export default function Hosts() {
             onChange={setFilter}
             w={280}
           />
-          <Text size="xs" c="dimmed" style={{ flex: 1 }}>
-            {t(
-              'اینباندی که هاست نداشته باشد، برای هر نود با آدرس نود و پورت اینباند در سابسکریپشن می‌آید.',
-              'An inbound without hosts appears once per node, with the node address and the inbound port.',
-            )}
-          </Text>
         </Group>
         {!q.data ? (
           <Skeleton h={160} m="md" />
@@ -68,6 +75,7 @@ export default function Hosts() {
             <Table miw={760}>
               <Table.Thead>
                 <Table.Tr>
+                  {manage && <Table.Th w={70}>{t('ترتیب', 'Order')}</Table.Th>}
                   <Table.Th>{t('نام در اپ', 'Remark')}</Table.Th>
                   <Table.Th>{t('اینباند', 'Inbound')}</Table.Th>
                   <Table.Th>{t('آدرس', 'Address')}</Table.Th>
@@ -77,9 +85,35 @@ export default function Hosts() {
                 </Table.Tr>
               </Table.Thead>
               <Table.Tbody>
-                {rows.map((h) => (
+                {rows.map((h, k) => (
                   <Table.Tr key={h.id}>
-                    <Table.Td fw={700}>{h.remark}</Table.Td>
+                    {manage && (
+                      <Table.Td>
+                        <Group gap={0} wrap="nowrap">
+                          <Button size="compact-xs" variant="subtle" color="gray" disabled={k === 0 || order.isPending} onClick={() => move(h, -1)} aria-label="up">
+                            <IconArrowUp size={15} />
+                          </Button>
+                          <Button size="compact-xs" variant="subtle" color="gray" disabled={k === rows.length - 1 || order.isPending} onClick={() => move(h, 1)} aria-label="down">
+                            <IconArrowDown size={15} />
+                          </Button>
+                        </Group>
+                      </Table.Td>
+                    )}
+                    <Table.Td fw={700}>
+                      <Group gap={6} wrap="nowrap">
+                        {h.remark}
+                        {h.security === 'tls' && (
+                          <Badge size="xs" color="teal" leftSection={<IconLock size={10} />}>
+                            TLS
+                          </Badge>
+                        )}
+                        {h.security === 'none' && (
+                          <Badge size="xs" color="gray">
+                            {t('بدون TLS', 'no TLS')}
+                          </Badge>
+                        )}
+                      </Group>
+                    </Table.Td>
                     <Table.Td>
                       <Badge variant="light" className="ltr">
                         {inb(h.inboundId)?.tag ?? `#${h.inboundId}`}
@@ -144,6 +178,7 @@ function HostModal({ host, onClose }: { host?: Host; onClose: () => void }) {
     alpn: host?.alpn ?? '',
     fingerprint: host?.fingerprint ?? '',
     allowInsecure: host?.allowInsecure ?? false,
+    security: host?.security ?? '',
     enabled: host?.enabled ?? true,
     sortOrder: host?.sortOrder ?? 0,
   });
@@ -211,7 +246,18 @@ function HostModal({ host, onClose }: { host?: Host; onClose: () => void }) {
               value={v.fingerprint || null}
               onChange={(x) => setV({ ...v, fingerprint: x ?? '' })}
             />
-            <NumberInput label={t('ترتیب', 'Order')} value={v.sortOrder} onChange={(x) => setV({ ...v, sortOrder: Number(x) || 0 })} />
+            <Select
+              label={t('امنیت (TLS)', 'Security (TLS)')}
+              allowDeselect={false}
+              data={[
+                { value: 'inherit', label: t('مثل اینباند', 'Same as the inbound') },
+                { value: 'tls', label: t('TLS روشن (مثلاً پشت CDN)', 'TLS on (e.g. behind a CDN)') },
+                { value: 'none', label: t('بدون TLS', 'No TLS') },
+              ]}
+              value={v.security || 'inherit'}
+              onChange={(x) => setV({ ...v, security: (x === 'inherit' || !x ? '' : x) as Host['security'] })}
+              error={fe('security')}
+            />
           </SimpleGrid>
           <Group>
             <Switch label={t('فعال', 'Enabled')} checked={v.enabled} onChange={(e) => setV({ ...v, enabled: e.currentTarget.checked })} />

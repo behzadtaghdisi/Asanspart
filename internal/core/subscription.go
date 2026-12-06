@@ -152,13 +152,21 @@ func (s *Service) Subscription(ctx context.Context, token string) (*Subscription
 			if spec.Remark == "" {
 				spec.Remark = x.in.Tag
 			}
-			if link, err := spec.ToLink(); err == nil {
+			obfs := x.in.WGObfs()
+			// A disguised WireGuard inbound only works in AmneziaWG apps,
+			// which read the .conf file; a wireguard:// link would not
+			// connect.
+			if link, err := spec.ToLink(); err == nil && obfs == nil {
 				sub.Links = append(sub.Links, link)
 			}
 			if w := spec.WireGuard; w != nil {
-				sub.Files = append(sub.Files, ConfigFile{Name: fileName(spec.Remark, len(sub.Files)) + ".conf", Kind: "wireguard",
+				kind := "wireguard"
+				if obfs != nil {
+					kind = "amneziawg"
+				}
+				sub.Files = append(sub.Files, ConfigFile{Name: fileName(spec.Remark, len(sub.Files)) + ".conf", Kind: kind,
 					Content: xrayconf.WireGuardConf(w.PrivateKey, strings.Join(w.LocalAddress, ", "), w.PeerPublicKey,
-						net.JoinHostPort(spec.Server, strconv.Itoa(spec.Port)), w.MTU, x.in.ClientDNS())})
+						net.JoinHostPort(spec.Server, strconv.Itoa(spec.Port)), w.MTU, x.in.ClientDNS(), obfs)})
 			}
 		}
 	}
@@ -204,6 +212,16 @@ func (s *Service) hostsFor(ctx context.Context, inboundID int64, in xrayconf.Inb
 // applyHost puts a host's overrides on a client spec.
 func applyHost(s *outbound.Spec, h *Host) {
 	s.Remark = h.Remark
+	switch h.Security {
+	case "tls":
+		if s.TLS == nil {
+			s.TLS = &outbound.TLS{ServerName: h.Address}
+		}
+	case "none":
+		if s.TLS != nil && !s.TLS.Reality {
+			s.TLS = nil
+		}
+	}
 	if s.TLS != nil {
 		if h.SNI != "" {
 			s.TLS.ServerName = h.SNI

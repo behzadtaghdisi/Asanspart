@@ -377,3 +377,35 @@ func TestFormatBytes(t *testing.T) {
 		t.Error("PiB")
 	}
 }
+
+// A reseller set to stop its users when it runs out passes that rule down:
+// a sub-reseller it creates with "block new only" still stops its users,
+// and so does everything below it.
+func TestSuspendOnExhaustionIsInherited(t *testing.T) {
+	suspend, block := ExhaustSuspendUsers, ExhaustBlockNew
+	parent := Limits{OnExhaustion: &suspend}
+	child := Limits{OnExhaustion: &block}
+	grandchild := Limits{OnExhaustion: &block}
+
+	eff := Chain([2]*Limits{nil, nil}, [2]*Limits{nil, &parent}, [2]*Limits{nil, &child})
+	if eff.Exhaustion() != ExhaustSuspendUsers {
+		t.Fatalf("sub-reseller: %s, want suspend_users", eff.Exhaustion())
+	}
+	eff = Chain([2]*Limits{nil, nil}, [2]*Limits{nil, &parent}, [2]*Limits{nil, &child}, [2]*Limits{nil, &grandchild})
+	if eff.Exhaustion() != ExhaustSuspendUsers {
+		t.Fatalf("sub-sub-reseller: %s, want suspend_users", eff.Exhaustion())
+	}
+	// The other way round is free: a parent that only blocks new work may
+	// have a child that stops its users.
+	eff = Chain([2]*Limits{nil, nil}, [2]*Limits{nil, &child}, [2]*Limits{nil, &parent})
+	if eff.Exhaustion() != ExhaustSuspendUsers {
+		t.Fatalf("stricter child: %s", eff.Exhaustion())
+	}
+	eff = Chain([2]*Limits{nil, nil}, [2]*Limits{nil, &child}, [2]*Limits{nil, &grandchild})
+	if eff.Exhaustion() != ExhaustBlockNew {
+		t.Fatalf("both block: %s", eff.Exhaustion())
+	}
+	if !SuspendsUsers(AccountExhausted, ExhaustSuspendUsers) || SuspendsUsers(AccountExhausted, ExhaustBlockNew) {
+		t.Fatal("SuspendsUsers")
+	}
+}

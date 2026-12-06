@@ -11,6 +11,7 @@ package guard
 import (
 	"context"
 	"errors"
+	"math"
 	"net"
 	"sync"
 	"sync/atomic"
@@ -69,7 +70,16 @@ type Guard struct {
 	rejected map[string]int
 	cut      []string
 	now      func() time.Time
+	// weights are the traffic multipliers of inbounds whose multiplier is
+	// not 1, by tag. Connections on them are counted here and the
+	// difference from Xray's own count is reported by TakeExtra.
+	weights map[string]float64
+	extra   map[string]*extraBytes
 }
+
+// extraBytes is what the multipliers added to (or, below 1, took from) a
+// user's traffic since the last TakeExtra.
+type extraBytes struct{ up, down atomic.Int64 }
 
 type user struct {
 	conns    map[*conn]struct{}
@@ -105,7 +115,38 @@ type conn struct {
 // New returns a guard with no limits. Exact accounting is on.
 func New() *Guard {
 	return &Guard{limits: map[string]Limit{}, users: map[string]*user{}, blocked: map[string]string{},
-		rejected: map[string]int{}, exact: true, now: time.Now}
+		rejected: map[string]int{}, exact: true, now: time.Now, weights: map[string]float64{}, extra: map[string]*extraBytes{}}
+}
+
+// SetWeights sets the traffic multiplier of each inbound by tag. Inbounds
+// left out, or with 1, count as Xray counts them.
+func (g *Guard) SetWeights(w map[string]float64) {
+	g.mu.Lock()
+	defer g.mu.Unlock()
+	g.weights = map[string]float64{}
+	for tag, m := range w {
+		if m >= 0 && m != 1 {
+			g.weights[tag] = m
+		}
+	}
+}
+
+// TakeExtra returns and clears, per user, the bytes the inbound multipliers
+// add to Xray's count (negative for multipliers below 1).
+func (g *Guard) TakeExtra() map[string][2]int64 {
+	g.mu.Lock()
+	defer g.mu.Unlock()
+	out := map[string][2]int64{}
+	for email, x := range g.extra {
+		up, down := x.up.Swap(0), x.down.Swap(0)
+		if up != 0 || down != 0 {
+			out[email] = [2]int64{up, down}
+		}
+		if _, live := g.users[email]; !live && up == 0 && down == 0 {
+			delete(g.extra, email)
+		}
+	}
+	return out
 }
 
 // SetExact turns exact accounting on or off.
@@ -289,7 +330,26 @@ type ticket struct {
 	// noSplice is set when the data must pass through Xray's buffers to be
 	// limited or counted as it moves.
 	noSplice bool
-	once     sync.Once
+	// weight is the inbound's traffic multiplier; extra, set when it is not
+	// 1, collects the difference it makes.
+	weight float64
+	extra  *extraBytes
+	once   sync.Once
+}
+
+// weigh records n raw bytes in the direction given and returns the bytes
+// the user is charged for them.
+func (t *ticket) weigh(n int64, down bool) int64 {
+	if t.extra == nil {
+		return n
+	}
+	w := int64(math.Round(float64(n) * t.weight))
+	if down {
+		t.extra.down.Add(w - n)
+	} else {
+		t.extra.up.Add(w - n)
+	}
+	return w
 }
 
 // admit decides whether a new connection of a user from ip may start and
@@ -340,9 +400,20 @@ func (g *Guard) admit(email, ip, tag string, raw net.Conn) (*ticket, error) {
 	}
 	c := &conn{tag: tag, raw: raw}
 	u.conns[c] = struct{}{}
-	t := &ticket{g: g, email: email, ip: ip, c: c, u: u, up: u.up, down: u.down}
+	t := &ticket{g: g, email: email, ip: ip, c: c, u: u, up: u.up, down: u.down, weight: 1}
 	t.counted = limited && l.Quota != nil && g.exact
-	t.noSplice = limited && (l.SpeedUp > 0 || l.SpeedDown > 0 || t.counted)
+	if w, ok := g.weights[tag]; ok {
+		// A weighted inbound is always counted here: splice would hide the
+		// bytes until the connection closes.
+		t.weight = w
+		x := g.extra[email]
+		if x == nil {
+			x = &extraBytes{}
+			g.extra[email] = x
+		}
+		t.extra = x
+	}
+	t.noSplice = t.extra != nil || limited && (l.SpeedUp > 0 || l.SpeedDown > 0 || t.counted)
 	return t, nil
 }
 

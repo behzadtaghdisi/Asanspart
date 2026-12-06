@@ -357,10 +357,7 @@ function NewCertificate({ nodes, onClose }: { nodes: Node[]; onClose: () => void
         />
         <Text size="sm" c="dimmed">
           {method === 'http' &&
-            t(
-              'Let’s Encrypt دامنه را روی پورت ۸۰ همان سروری که دامنه به آن اشاره می‌کند چک می‌کند. برای دامنه‌ی پنل «پنل» و برای دامنه‌ی یک نود (اینباند TLS) همان نود را انتخاب کن؛ پورت ۸۰ آن سرور باید در لحظه‌ی صدور آزاد باشد.',
-              'Let’s Encrypt checks the domain on port 80 of the server it points at. Choose “Panel” for the panel’s domain and the node for a node’s domain (TLS inbounds); that server’s port 80 must be free while issuing.',
-            )}
+            t('پورت ۸۰ سرورِ دامنه باید باز باشد.', 'Port 80 must be open on the domain’s server.')}
           {method === 'dns-cloudflare' &&
             t(
               'یک رکورد TXT در Cloudflare ساخته و بعد پاک می‌شود؛ پورت لازم نیست و دامنه‌ی wildcard (*.example.com) هم می‌شود. توکن API با دسترسی Zone → DNS → Edit بساز.',

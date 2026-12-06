@@ -1,5 +1,5 @@
-import { Alert, Button, Card, Code, Grid, Group, NumberInput, SegmentedControl, Select, Skeleton, Stack, Switch, Text, TextInput } from '@mantine/core';
-import { IconInfoCircle, IconLink } from '@tabler/icons-react';
+import { Alert, Button, Card, Code, Grid, Group, NumberInput, SegmentedControl, Select, Skeleton, Stack, Switch, TagsInput, Text, TextInput } from '@mantine/core';
+import { IconLink } from '@tabler/icons-react';
 import { useQuery } from '@tanstack/react-query';
 import { useEffect, useState } from 'react';
 import { PageHeader } from '../components/ui';
@@ -118,10 +118,7 @@ export default function SubSettings() {
                 <Switch
                   mt="xs"
                   label={t('برنامه‌ی بدون شناسه‌ی دستگاه پذیرفته نشود', 'Refuse apps that send no device id')}
-                  description={t(
-                    'فقط برای کاربرانی که «حد دستگاه» دارند. برنامه‌هایی مثل Happ و v2RayTun شناسه‌ی دستگاه (HWID) می‌فرستند؛ با روشن کردن این گزینه، برنامه‌هایی که نمی‌فرستند کانفیگ نمی‌گیرند و حد دستگاه دور زده نمی‌شود.',
-                    'Only for users with a device limit. Apps such as Happ and v2RayTun send a device id (HWID); with this on, apps that do not get no configs, so the device limit cannot be bypassed.',
-                  )}
+                  description={t('برای کاربرهای دارای حد دستگاه، برنامه‌ی بدون شناسه‌ی دستگاه (HWID) رد می‌شود.', 'For users with a device limit, apps that send no device ID (HWID) are refused.')}
                   checked={!!v.requireHwid}
                   onChange={(e) => set('requireHwid', e.currentTarget.checked)}
                 />
@@ -188,30 +185,37 @@ export default function SubSettings() {
                   )}
                 </Text>
               </Card>
-              <Alert
-                variant="light"
-                color="brand"
-                icon={<IconInfoCircle size={18} />}
-                title={t('انتقال از Remnawave یا پنل دیگر', 'Moving from Remnawave or another panel')}
-              >
-                <Stack gap={6}>
-                  <Text size="sm">
-                    {t(
-                      'برای اینکه کاربرها لینک جدید نگیرند، سه چیز لازم است: توکن‌ها همان بمانند (ابزار انتقال همین کار را می‌کند)، دامنه‌ی اشتراک به این سرور اشاره کند، و مسیر لینک همان باشد.',
-                      'For users to keep their links: the tokens stay the same (the migration tool keeps them), the subscription domain points at this server, and the path is the same.',
+              <Card>
+                <Stack gap="sm">
+                  <Text fw={800}>{t('مسیر لینک اشتراک', 'Subscription link path')}</Text>
+                  <TextInput
+                    label={t('مسیر لینک‌های جدید', 'Path of new links')}
+                    placeholder={me.subPath}
+                    classNames={{ input: 'ltr' }}
+                    value={v.linkPath ?? ''}
+                    onChange={(e) => set('linkPath', e.currentTarget.value.trim())}
+                    error={fe('linkPath')}
+                    description={
+                      <span className="ltr">
+                        {base}
+                        {(v.linkPath || me.subPath) === '/' ? '' : v.linkPath || me.subPath}/TOKEN
+                      </span>
+                    }
+                  />
+                  <TagsInput
+                    label={t('مسیرهای دیگری که هم کار کنند', 'Other paths that also work')}
+                    placeholder="/api/sub"
+                    classNames={{ input: 'ltr' }}
+                    value={v.extraPaths ?? []}
+                    onChange={(x) => set('extraPaths', x)}
+                    error={fe('extraPaths')}
+                    description={t(
+                      'لینک‌های قدیمی (مثلاً از Remnawave: «/» یا «/api/sub») با همین‌ها کار می‌کنند؛ توکن کاربرها در انتقال حفظ می‌شود.',
+                      'Old links (e.g. Remnawave’s “/” or “/api/sub”) keep working through these; migration keeps user tokens.',
                     )}
-                  </Text>
-                  <Text size="sm">{t('مسیر در فایل /etc/asanspart/panel.json تنظیم می‌شود:', 'The path is set in /etc/asanspart/panel.json:')}</Text>
-                  <Code block className="ltr">{`"subPath": "/",
-"subPathAliases": ["/api/sub", "/sub"]`}</Code>
-                  <Text size="xs" c="dimmed">
-                    {t(
-                      '«/» یعنی https://دامنه/TOKEN مثل Remnawave. با subPathAliases چند مسیر هم‌زمان کار می‌کنند. بعد از تغییر: systemctl restart asanspart',
-                      '“/” means https://domain/TOKEN as in Remnawave. subPathAliases serve several paths at once. Then run: systemctl restart asanspart',
-                    )}
-                  </Text>
+                  />
                 </Stack>
-              </Alert>
+              </Card>
             </Stack>
           </Grid.Col>
         </Grid>
@@ -242,10 +246,7 @@ function LimitsCard() {
         disabled={!q.data}
         onChange={(e) => save.mutate({ exact: e.currentTarget.checked })}
         label={t('شمارش دقیق ترافیک', 'Exact traffic counting')}
-        description={t(
-          'Xray در XTLS Vision (splice) ترافیک را فقط آخر اتصال می‌شمارد؛ با این گزینه برای کاربرانِ دارای حجم، splice خاموش می‌شود تا هیچ بایتی بیشتر از حجمشان رد نشود. کمی CPU بیشتر مصرف می‌شود.',
-          'In XTLS Vision (splice) Xray counts traffic only when a connection ends; this turns splice off for users with a traffic limit so not one byte passes beyond their limit. Uses a little more CPU.',
-        )}
+        description={t('حجم کاربرهای دارای سقف لحظه‌ای شمرده می‌شود (splice برایشان خاموش است).', 'Users with a traffic cap are counted as they go (splice off for them).')}
       />
     </Card>
   );

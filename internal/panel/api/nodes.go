@@ -5,6 +5,7 @@ import (
 	"errors"
 	"github.com/behzadtaghdisi/asanspart/internal/panel/subpage"
 	"github.com/behzadtaghdisi/asanspart/internal/policy"
+	"sort"
 	"time"
 
 	"encoding/base64"
@@ -45,6 +46,15 @@ func (s *Server) nodeRoutes() {
 	m.HandleFunc("GET /api/hosts", s.authed(s.listHosts))
 	m.HandleFunc("POST /api/hosts", s.authed(s.createHost))
 	m.HandleFunc("PUT /api/hosts/{id}", s.authed(s.updateHost))
+	m.HandleFunc("POST /api/hosts/order", s.authed(func(r *http.Request, a *core.Actor) (any, error) {
+		var in struct {
+			IDs []int64 `json:"ids"`
+		}
+		if err := decode(r, &in); err != nil {
+			return nil, err
+		}
+		return nil, s.svc.OrderHosts(r.Context(), a, in.IDs)
+	}))
 	m.HandleFunc("DELETE /api/hosts/{id}", s.authed(s.deleteHost))
 }
 
@@ -162,7 +172,7 @@ func (s *Server) nodeAction(r *http.Request, a *core.Actor) (any, error) {
 	}
 	action := r.PathValue("action")
 	switch action {
-	case "sync", "restart-xray", "restart-service", "openvpn-install", "openvpn-uninstall":
+	case "sync", "restart-xray", "restart-service", "update", "openvpn-install", "openvpn-uninstall":
 	default:
 		return nil, &core.Error{Kind: core.KindNotFound, Code: "not_found", Message: "unknown action"}
 	}
@@ -220,9 +230,10 @@ func (s *Server) deleteHost(r *http.Request, a *core.Actor) (any, error) {
 var subTokenRe = regexp.MustCompile(`^[A-Za-z0-9_-]{6,64}$`)
 
 // subToken returns the token when path is a subscription link, under the
-// subscription path or one of its aliases.
-func (s *Server) subToken(path string) (string, bool) {
-	for _, prefix := range append([]string{s.subPrefix}, s.opt.SubPathAliases...) {
+// subscription path, one of its aliases in the config file, or a path set on
+// the subscription settings page.
+func (s *Server) subToken(ctx context.Context, path string) (string, bool) {
+	for _, prefix := range s.subPrefixes(ctx) {
 		if prefix == "/" {
 			prefix = ""
 		}
@@ -234,9 +245,32 @@ func (s *Server) subToken(path string) (string, bool) {
 	return "", false
 }
 
+// subPrefixes are every path that serves subscriptions, the longest first so
+// "/api/sub" wins over "/".
+func (s *Server) subPrefixes(ctx context.Context) []string {
+	list := append([]string{s.subPrefix}, s.opt.SubPathAliases...)
+	if st, err := s.svc.SubscriptionSettings(ctx); err == nil {
+		if st.LinkPath != "" {
+			list = append(list, st.LinkPath)
+		}
+		list = append(list, st.ExtraPaths...)
+	}
+	sort.SliceStable(list, func(i, j int) bool { return len(list[i]) > len(list[j]) })
+	return list
+}
+
+// linkPrefix is the path new links use: the one set in the panel, else the
+// config file's.
+func (s *Server) linkPrefix(ctx context.Context) string {
+	if st, err := s.svc.SubscriptionSettings(ctx); err == nil && st.LinkPath != "" {
+		return st.LinkPath
+	}
+	return s.subPrefix
+}
+
 // subURL is the link a user's apps use, as shown on the subscription page.
 func (s *Server) subURL(r *http.Request, token string) string {
-	prefix := s.subPrefix
+	prefix := s.linkPrefix(r.Context())
 	if prefix == "/" {
 		prefix = ""
 	}

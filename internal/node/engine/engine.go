@@ -12,6 +12,7 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"math"
 	"net/netip"
 	"slices"
 	"sort"
@@ -74,6 +75,8 @@ type Engine struct {
 	disp atomic.Pointer[guard.Dispatcher]
 	// vpn runs the OpenVPN inbounds, when the node has OpenVPN.
 	vpn *ovpn.Manager
+	// weights are the traffic multipliers of the managed inbounds, by tag.
+	weights map[string]float64
 }
 
 type running struct {
@@ -123,11 +126,13 @@ func (e *Engine) Apply(ctx context.Context, st State) (Result, error) {
 		return Result{}, err
 	}
 	desired := map[string]map[string]string{}
+	weights := map[string]float64{}
 	for i := range inbounds {
 		in := &inbounds[i]
 		if !in.Managed() {
 			continue
 		}
+		weights[in.Tag] = in.TrafficMultiplier()
 		m := map[string]string{}
 		for _, c := range st.Clients[in.Tag] {
 			m[xrayconf.Email(c.ID)] = string(xrayconf.ClientJSON(in, c))
@@ -139,6 +144,10 @@ func (e *Engine) Apply(ctx context.Context, st State) (Result, error) {
 
 	e.mu.Lock()
 	defer e.mu.Unlock()
+	e.weights = weights
+	if e.guard != nil {
+		e.guard.SetWeights(weights)
+	}
 	if e.inst == nil || hash != e.baseHash {
 		if err := e.restart(base, inbounds, desired); err != nil {
 			return Result{}, err
@@ -491,17 +500,43 @@ func (e *Engine) TakeTraffic() map[int64]Traffic {
 	e.collectLocked()
 	out := e.pending
 	e.pending = map[int64]Traffic{}
+	// Inbound multipliers: Xray counted the raw bytes, the guard counted
+	// what the multipliers change.
+	if e.guard != nil {
+		for email, x := range e.guard.TakeExtra() {
+			if id, ok := xrayconf.ParseEmail(email); ok {
+				o := out[id]
+				o.Up = max(0, o.Up+x[0])
+				o.Down = max(0, o.Down+x[1])
+				out[id] = o
+			}
+		}
+	}
 	if e.vpn != nil {
+		mult := e.openVPNWeightLocked()
 		for email, t := range e.vpn.TakeTraffic() {
 			if id, ok := xrayconf.ParseEmail(email); ok {
 				o := out[id]
-				o.Up += t.Up
-				o.Down += t.Down
+				o.Up += int64(math.Round(float64(t.Up) * mult))
+				o.Down += int64(math.Round(float64(t.Down) * mult))
 				out[id] = o
 			}
 		}
 	}
 	return out
+}
+
+// openVPNWeightLocked returns the multiplier of the node's OpenVPN inbound
+// (OpenVPN traffic is counted per user, not per inbound).
+func (e *Engine) openVPNWeightLocked() float64 {
+	for tag, r := range e.inbounds {
+		if r.in.Protocol == xrayconf.OpenVPN {
+			if w, ok := e.weights[tag]; ok {
+				return w
+			}
+		}
+	}
+	return 1
 }
 
 // Online returns the addresses each connected user is using.
@@ -738,7 +773,11 @@ func wgConfig(in *xrayconf.Inbound) (wgserver.Config, error) {
 	if err != nil {
 		return wgserver.Config{}, err
 	}
-	return wgserver.Config{Tag: in.Tag, Port: in.Port, PrivateKey: raw.Settings.SecretKey, Subnet: subnet, MTU: raw.Settings.MTU}, nil
+	cfg := wgserver.Config{Tag: in.Tag, Port: in.Port, PrivateKey: raw.Settings.SecretKey, Subnet: subnet, MTU: raw.Settings.MTU}
+	if o := in.WGObfs(); o != nil {
+		cfg.Obfs = wgserver.Obfs{Jc: o.Jc, Jmin: o.Jmin, Jmax: o.Jmax, S1: o.S1, S2: o.S2, H1: o.H1, H2: o.H2, H3: o.H3, H4: o.H4, I: o.I}
+	}
+	return cfg, nil
 }
 
 // setPeers gives a WireGuard server its users, without disturbing those who

@@ -74,3 +74,52 @@ export function qs(params: Record<string, string | number | undefined | null | f
   const s = p.toString();
   return s ? `?${s}` : '';
 }
+
+/** upload sends a file as the raw request body (backups, exports). */
+export async function upload<T = unknown>(path: string, file: Blob): Promise<T> {
+  let res: Response;
+  try {
+    res = await fetch(`${BASE}/api${path}`, {
+      method: 'POST',
+      headers: { Accept: 'application/json', 'X-CSRF-Token': csrfToken(), 'Content-Type': 'application/octet-stream' },
+      credentials: 'same-origin',
+      body: file,
+    });
+  } catch {
+    throw new ApiError(0, { code: 'network', error: 'network error' });
+  }
+  const text = await res.text();
+  let data: any = null;
+  if (text) {
+    try {
+      data = JSON.parse(text);
+    } catch {
+      data = { error: text };
+    }
+  }
+  if (!res.ok) throw new ApiError(res.status, data ?? {});
+  return data as T;
+}
+
+/** download fetches a file the API makes and saves it in the browser. */
+export async function download(path: string, fallbackName: string): Promise<void> {
+  const res = await fetch(`${BASE}/api${path}`, { credentials: 'same-origin' });
+  if (!res.ok) {
+    let data: any = {};
+    try {
+      data = await res.json();
+    } catch {
+      /* not JSON */
+    }
+    throw new ApiError(res.status, data);
+  }
+  const m = /filename="([^"]+)"/.exec(res.headers.get('Content-Disposition') ?? '');
+  const url = URL.createObjectURL(await res.blob());
+  const a = document.createElement('a');
+  a.href = url;
+  a.download = m?.[1] ?? fallbackName;
+  document.body.appendChild(a);
+  a.click();
+  a.remove();
+  setTimeout(() => URL.revokeObjectURL(url), 10_000);
+}

@@ -75,6 +75,7 @@ export default function Admins() {
                   <Table.Th>{t('کاربرها', 'Users')}</Table.Th>
                   <Table.Th>{t('انقضا', 'Expiry')}</Table.Th>
                   <Table.Th>{t('آخرین ورود', 'Last sign-in')}</Table.Th>
+                  {manage && <Table.Th>{t('فعال', 'On')}</Table.Th>}
                 </Table.Tr>
               </Table.Thead>
               <Table.Tbody>
@@ -138,6 +139,11 @@ export default function Admins() {
                         {i.ago(a.lastLoginAt)}
                       </Text>
                     </Table.Td>
+                    {manage && (
+                      <Table.Td onClick={(e) => e.stopPropagation()}>
+                        {!a.isOwner && <EnableSwitch a={a} />}
+                      </Table.Td>
+                    )}
                   </Table.Tr>
                 ))}
               </Table.Tbody>
@@ -148,6 +154,41 @@ export default function Admins() {
       {create && <CreateAdmin me={me} onClose={() => setCreate(false)} />}
       <AdminDrawer id={open} onClose={() => setOpen(null)} />
     </>
+  );
+}
+
+/** EnableSwitch turns an account on or off from the list. Turning a
+ * reseller off stops its users and those of its whole subtree. */
+function EnableSwitch({ a }: { a: Admin }) {
+  const { t } = useI18n();
+  const toggle = useAction((enabled: boolean) => patch(`/admins/${a.id}`, { enabled }), {
+    invalidate: ['admins', 'admin', 'users'],
+  });
+  return (
+    <Switch
+      size="sm"
+      checked={a.enabled}
+      disabled={toggle.isPending}
+      aria-label={t('فعال', 'Enabled')}
+      onChange={(e) => {
+        const on = e.currentTarget.checked;
+        if (on) return toggle.mutate(true);
+        modals.openConfirmModal({
+          title: t(`غیرفعال کردن ${a.username}`, `Disable ${a.username}`),
+          children: (
+            <Text size="sm">
+              {t(
+                'وارد پنل نمی‌شود و کاربرهای خودش و همه‌ی زیرنماینده‌هایش قطع می‌شوند تا دوباره فعالش کنی.',
+                'It cannot sign in, and its users and those of all its sub-resellers are cut off until you turn it back on.',
+              )}
+            </Text>
+          ),
+          labels: { confirm: t('غیرفعال کن', 'Disable'), cancel: t('انصراف', 'Cancel') },
+          confirmProps: { color: 'red' },
+          onConfirm: () => toggle.mutate(false),
+        });
+      }}
+    />
   );
 }
 

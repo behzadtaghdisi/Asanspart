@@ -313,8 +313,12 @@ type Host struct {
 	ALPN          string `json:"alpn"`
 	Fingerprint   string `json:"fingerprint"`
 	AllowInsecure bool   `json:"allowInsecure"`
-	Enabled       bool   `json:"enabled"`
-	SortOrder     int    `json:"sortOrder"`
+	// Security overrides the inbound's: "" keeps it, "tls" gives users a TLS
+	// link (TLS served in front of the node, such as by a CDN) and "none" a
+	// plain one. REALITY is never removed.
+	Security  string `json:"security"`
+	Enabled   bool   `json:"enabled"`
+	SortOrder int    `json:"sortOrder"`
 
 	// Set for the automatic host of a node, when an inbound has no hosts.
 	auto        bool
@@ -323,12 +327,12 @@ type Host struct {
 }
 
 const hostSelect = `SELECT id, inbound_id, remark, address, port, sni, host_header, path, alpn, fingerprint, allow_insecure,
-	enabled, sort_order FROM hosts`
+	enabled, sort_order, security FROM hosts`
 
 func scanHost(row pgx.Row) (*Host, error) {
 	var h Host
 	err := row.Scan(&h.ID, &h.InboundID, &h.Remark, &h.Address, &h.Port, &h.SNI, &h.HostHeader, &h.Path, &h.ALPN,
-		&h.Fingerprint, &h.AllowInsecure, &h.Enabled, &h.SortOrder)
+		&h.Fingerprint, &h.AllowInsecure, &h.Enabled, &h.SortOrder, &h.Security)
 	return &h, err
 }
 
@@ -364,6 +368,11 @@ func (h *Host) validate() error {
 	if h.Port < 0 || h.Port > 65535 {
 		return errInvalid("port", "invalid", "the port must be 0 (the inbound's) to 65535")
 	}
+	switch h.Security {
+	case "", "tls", "none":
+	default:
+		return errInvalid("security", "invalid", "security must be empty (the inbound's), tls or none")
+	}
 	return nil
 }
 
@@ -380,18 +389,26 @@ func (s *Service) SaveHost(ctx context.Context, a *Actor, h Host) (*Host, error)
 			return err
 		}
 		if h.ID == 0 {
+			if h.SortOrder == 0 {
+				// New hosts go last.
+				if err := tx.QueryRow(ctx, "SELECT coalesce(max(sort_order), 0) + 10 FROM hosts").Scan(&h.SortOrder); err != nil {
+					return err
+				}
+			}
 			if err := tx.QueryRow(ctx, `INSERT INTO hosts (inbound_id, remark, address, port, sni, host_header, path, alpn,
-				fingerprint, allow_insecure, enabled, sort_order) VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11, $12) RETURNING id`,
+				fingerprint, allow_insecure, enabled, sort_order, security) VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11, $12, $13)
+				RETURNING id`,
 				h.InboundID, h.Remark, h.Address, h.Port, h.SNI, h.HostHeader, h.Path, h.ALPN, h.Fingerprint, h.AllowInsecure,
-				h.Enabled, h.SortOrder).Scan(&h.ID); err != nil {
+				h.Enabled, h.SortOrder, h.Security).Scan(&h.ID); err != nil {
 				return err
 			}
 			return audit(ctx, tx, a, "host.create", "host", h.ID, h.Remark, nil)
 		}
 		tag, err := tx.Exec(ctx, `UPDATE hosts SET inbound_id = $2, remark = $3, address = $4, port = $5, sni = $6, host_header = $7,
-			path = $8, alpn = $9, fingerprint = $10, allow_insecure = $11, enabled = $12, sort_order = $13, updated_at = now() WHERE id = $1`,
+			path = $8, alpn = $9, fingerprint = $10, allow_insecure = $11, enabled = $12, sort_order = $13, security = $14,
+			updated_at = now() WHERE id = $1`,
 			h.ID, h.InboundID, h.Remark, h.Address, h.Port, h.SNI, h.HostHeader, h.Path, h.ALPN, h.Fingerprint, h.AllowInsecure,
-			h.Enabled, h.SortOrder)
+			h.Enabled, h.SortOrder, h.Security)
 		if err != nil {
 			return err
 		}
@@ -404,6 +421,43 @@ func (s *Service) SaveHost(ctx context.Context, a *Actor, h Host) (*Host, error)
 		return nil, err
 	}
 	return &h, nil
+}
+
+// OrderHosts puts hosts in the order given: users see their links (and
+// the panel its list) in this order. Hosts left out keep their place after
+// the ones listed.
+func (s *Service) OrderHosts(ctx context.Context, a *Actor, ids []int64) error {
+	if a.Scope(policy.InboundsManage) == policy.ScopeNone {
+		return errForbidden("you may not manage hosts")
+	}
+	if len(ids) == 0 || len(ids) > 10000 {
+		return errInvalid("ids", "invalid", "give the host IDs in their new order")
+	}
+	seen := map[int64]bool{}
+	for _, id := range ids {
+		if seen[id] {
+			return errInvalid("ids", "duplicate", "a host is listed twice")
+		}
+		seen[id] = true
+	}
+	return s.inTx(ctx, func(tx pgx.Tx) error {
+		for i, id := range ids {
+			tag, err := tx.Exec(ctx, "UPDATE hosts SET sort_order = $2, updated_at = now() WHERE id = $1", id, (i+1)*10)
+			if err != nil {
+				return err
+			}
+			if tag.RowsAffected() == 0 {
+				return errNotFound("host")
+			}
+		}
+		// The rest follow, in their old order.
+		if _, err := tx.Exec(ctx, `UPDATE hosts h SET sort_order = $1 + o.n * 10 FROM (
+			SELECT id, row_number() OVER (ORDER BY sort_order, id) AS n FROM hosts WHERE NOT (id = ANY($2))) o
+			WHERE h.id = o.id`, (len(ids)+1)*10, ids); err != nil {
+			return err
+		}
+		return audit(ctx, tx, a, "host.order", "host", nil, "", map[string]any{"ids": ids})
+	})
 }
 
 // DeleteHost removes a host.

@@ -93,6 +93,12 @@ interface Preset {
   needs?: string[];
   rule: Json;
 }
+// Every Iranian site, not only .ir: geosite:ir of the chocolate4u files
+// (Iran-v2ray-rules) lists Iranian sites under .com, .net and the rest, and
+// domain:ir catches any .ir domain even if a list misses it. geoip:ir also
+// covers ArvanCloud, Derak, IranServer and ParsPack.
+const IRAN_DOMAINS = ['geosite:ir', 'domain:ir'];
+
 const PRESETS: Preset[] = [
   {
     key: 'block-private',
@@ -108,11 +114,11 @@ const PRESETS: Preset[] = [
   },
   {
     key: 'block-iran',
-    fa: 'مسدود کردن سایت‌ها و IPهای ایران',
-    en: 'Block Iranian sites and IPs',
+    fa: 'مسدود کردن همه‌ی سایت‌ها و IPهای ایران (فایل‌های chocolate4u)',
+    en: 'Block all Iranian sites and IPs (chocolate4u files)',
     needs: ['geoip.dat', 'geosite.dat'],
     rule: {
-      domain: ['geosite:category-ir'],
+      domain: IRAN_DOMAINS,
       ip: ['geoip:ir'],
       outboundTag: 'block',
     },
@@ -126,11 +132,11 @@ const PRESETS: Preset[] = [
   },
   {
     key: 'direct-iran',
-    fa: 'سایت‌های ایران مستقیم',
-    en: 'Iranian sites direct',
+    fa: 'همه‌ی سایت‌های ایران مستقیم (فایل‌های chocolate4u)',
+    en: 'All Iranian sites direct (chocolate4u files)',
     needs: ['geoip.dat', 'geosite.dat'],
     rule: {
-      domain: ['geosite:category-ir'],
+      domain: IRAN_DOMAINS,
       ip: ['geoip:ir'],
       outboundTag: 'direct',
     },
@@ -801,10 +807,7 @@ function WarpModal({ unique, nodes, onAdd, onClose }: { unique: (b: string) => s
     <Modal opened onClose={onClose} title={t('افزودن Cloudflare WARP', 'Add Cloudflare WARP')} size="lg">
       <Stack>
         <Text size="sm" c="dimmed">
-          {t(
-            'یک دستگاه WARP رایگان در Cloudflare ثبت می‌شود و به‌صورت اوت‌باند WireGuard اضافه می‌شود؛ ترافیکی که به آن بفرستی با IP کلادفلر خارج می‌شود (برای باز شدن سایت‌هایی که IP دیتاسنتر را نمی‌پذیرند).',
-            'A free WARP device is registered with Cloudflare and added as a WireGuard outbound; traffic you send to it leaves with a Cloudflare address (for sites that refuse datacenter IPs).',
-          )}
+          {t('یک دستگاه WARP ثبت و به‌صورت اوت‌باند اضافه می‌شود.', 'Registers a WARP device and adds it as an outbound.')}
         </Text>
         <SimpleGrid cols={{ base: 1, sm: 2 }}>
           <TextInput
@@ -935,10 +938,7 @@ function PsiphonModal({ existing, onAdd, onClose }: { existing: string[]; onAdd:
     <Modal opened onClose={onClose} title={t('افزودن Psiphon', 'Add Psiphon')} size="lg" scrollAreaComponent={ScrollArea.Autosize}>
       <Stack gap="sm">
         <Text size="sm" c="dimmed">
-          {t(
-            'هر کشور یک تونل Psiphon روی نود است که خروجی آن کشور را می‌دهد. نود برنامه‌ی رسمی Psiphon را یک‌بار دانلود می‌کند (فقط لینوکس x86-64). «تست» روی یک نود وصل، تونل را می‌سازد و پینگ و IP خروجی را نشان می‌دهد؛ ممکن است تا یک دقیقه طول بکشد.',
-            'Each country is a Psiphon tunnel on the node that exits in that country. The node downloads Psiphon’s official client once (Linux x86-64 only). “Test” builds the tunnel on a connected node and shows the ping and exit address; it can take up to a minute.',
-          )}
+          {t('هر کشور یک تونل Psiphon روی نود است.', 'Each country is a Psiphon tunnel on the node.')}
         </Text>
         <TextInput placeholder={t('جست‌وجوی کشور', 'Search countries')} value={filter} onChange={(e) => setFilter(e.currentTarget.value)} />
         {countries.isLoading && <Loader size="sm" />}
@@ -1077,17 +1077,160 @@ export function setDefaultRoute(cfg: Json, mode: DefaultMode, tag: string | unde
         _asp: { default: true },
       },
     ];
-    c = setPath(c, 'observatory', {
-      subjectSelector: selector,
-      probeURL: probeUrl || 'https://www.gstatic.com/generate_204',
-      probeInterval: '1m',
-      enableConcurrency: true,
-    });
-  } else if (!balancers.some((b) => b.strategy?.type === 'leastPing' || b.strategy?.type === 'leastLoad')) {
-    c = setPath(c, 'observatory', undefined);
   }
   c = setPath(c, 'routing.rules', rules.length ? rules : undefined);
-  return setPath(c, 'routing.balancers', balancers.length ? balancers : undefined);
+  c = setPath(c, 'routing.balancers', balancers.length ? balancers : undefined);
+  return syncObservatory(c, probeUrl);
+}
+
+/** syncObservatory makes Xray watch every outbound a balancer picks by speed
+ * (observatory for leastPing, burstObservatory for leastLoad), and nothing
+ * else, keeping the probe address. */
+export function syncObservatory(cfg: Json, probeUrl?: string): Json {
+  const bals: Json[] = cfg.routing?.balancers ?? [];
+  const sel = (type: string) => [...new Set(bals.filter((b) => b.strategy?.type === type).flatMap((b) => b.selector ?? []))] as string[];
+  const ping = sel('leastPing');
+  const load = sel('leastLoad');
+  const url = probeUrl || cfg.observatory?.probeURL || cfg.burstObservatory?.pingConfig?.destination || 'https://www.gstatic.com/generate_204';
+  let c = setPath(
+    cfg,
+    'observatory',
+    ping.length ? { ...(cfg.observatory ?? {}), subjectSelector: ping, probeURL: url, probeInterval: cfg.observatory?.probeInterval ?? '1m', enableConcurrency: true } : undefined,
+  );
+  c = setPath(
+    c,
+    'burstObservatory',
+    load.length
+      ? {
+          subjectSelector: load,
+          pingConfig: { destination: url, interval: '1m', sampling: 3, timeout: '5s', ...(cfg.burstObservatory?.pingConfig ?? {}), ...(probeUrl ? { destination: probeUrl } : {}) },
+        }
+      : undefined,
+  );
+  return c;
+}
+
+const STRATEGIES = [
+  { value: 'roundRobin', fa: 'نوبتی (تقسیم مساوی)', en: 'Round robin (even split)' },
+  { value: 'random', fa: 'تصادفی', en: 'Random' },
+  { value: 'leastPing', fa: 'سریع‌ترین سالم (failover)', en: 'Fastest healthy (failover)' },
+  { value: 'leastLoad', fa: 'کم‌بارترین و پایدارترین', en: 'Least loaded and steadiest' },
+];
+
+/** BalancersCard manages load balancers: a group of outbounds that routing
+ * rules send traffic to, split by a strategy, with an optional fallback. */
+function BalancersCard({ cfg, setCfg, outTags }: { cfg: Json; setCfg: (c: Json) => void; outTags: string[] }) {
+  const { t, lang } = useI18n();
+  const list: Json[] = (cfg.routing?.balancers ?? []).filter((b: Json) => b.tag !== AUTO_TAG);
+  const auto: Json[] = (cfg.routing?.balancers ?? []).filter((b: Json) => b.tag === AUTO_TAG);
+  const [edit, setEdit] = useState<{ index: number; b: Json } | null>(null);
+  const save = (next: Json[]) => setCfg(syncObservatory(setPath(cfg, 'routing.balancers', [...next, ...auto].length ? [...next, ...auto] : undefined)));
+  const usedBy = (tag: string) => (cfg.routing?.rules ?? []).filter((r: Json) => r.balancerTag === tag).length;
+  const taken = new Set([...outTags, ...(cfg.routing?.balancers ?? []).map((b: Json) => b.tag)]);
+  const strategyLabel = (v?: string) => {
+    const x = STRATEGIES.find((s) => s.value === (v || 'random'));
+    return x ? (lang === 'fa' ? x.fa : x.en) : v;
+  };
+  const e = edit?.b;
+  const tagErr = e && (!/^[A-Za-z0-9_.-]+$/.test(e.tag ?? '') ? t('فقط حروف انگلیسی، عدد و - _ .', 'Letters, digits and - _ . only') : edit && edit.index < 0 && taken.has(e.tag) ? t('این نام هست', 'Taken') : '');
+  return (
+    <Card>
+      <Group justify="space-between" mb="xs">
+        <Text fw={800}>{t('لود بالانسر', 'Load balancers')}</Text>
+        <Button size="xs" variant="light" leftSection={<IconPlus size={14} />} onClick={() => setEdit({ index: -1, b: { tag: 'balance-' + (list.length + 1), selector: [], strategy: { type: 'roundRobin' } } })}>
+          {t('بالانسر جدید', 'New balancer')}
+        </Button>
+      </Group>
+      {list.length === 0 ? (
+        <Text size="sm" c="dimmed">
+          {t('هنوز بالانسری نیست. بعد از ساخت، در قانون‌ها به‌جای خروجی انتخابش کن.', 'No balancers yet. Once made, pick one in a rule instead of an outbound.')}
+        </Text>
+      ) : (
+        <Stack gap={6}>
+          {list.map((b, k) => (
+            <Group key={b.tag} justify="space-between" wrap="nowrap" className="chip" style={{ padding: '6px 10px' }}>
+              <Group gap="xs" wrap="wrap">
+                <Badge color="grape" leftSection={<IconBolt size={11} />} className="ltr" style={{ textTransform: 'none' }}>
+                  {b.tag}
+                </Badge>
+                <Text size="xs">{strategyLabel(b.strategy?.type)}</Text>
+                <Text size="xs" c="dimmed" className="ltr">
+                  {(b.selector ?? []).join(', ')}
+                  {b.fallbackTag ? ` → ${b.fallbackTag}` : ''}
+                </Text>
+                {usedBy(b.tag) > 0 && (
+                  <Badge size="xs" variant="outline">
+                    {t(`${usedBy(b.tag)} قانون`, `${usedBy(b.tag)} rules`)}
+                  </Badge>
+                )}
+              </Group>
+              <Group gap={2} wrap="nowrap">
+                <ActionIcon variant="subtle" onClick={() => setEdit({ index: k, b })} aria-label="edit">
+                  <IconEdit size={15} />
+                </ActionIcon>
+                <ActionIcon
+                  variant="subtle"
+                  color="red"
+                  aria-label="delete"
+                  disabled={usedBy(b.tag) > 0}
+                  title={usedBy(b.tag) > 0 ? t('اول قانون‌هایش را عوض کن', 'Change its rules first') : undefined}
+                  onClick={() => save(list.filter((_, j) => j !== k))}
+                >
+                  <IconTrash size={15} />
+                </ActionIcon>
+              </Group>
+            </Group>
+          ))}
+        </Stack>
+      )}
+      {edit && e && (
+        <Modal opened onClose={() => setEdit(null)} title={t('لود بالانسر', 'Load balancer')}>
+          <Stack>
+            <TextInput label={t('نام (tag)', 'Tag')} classNames={{ input: 'ltr' }} value={e.tag} disabled={edit.index >= 0} error={tagErr || undefined} onChange={(x) => setEdit({ ...edit, b: { ...e, tag: x.currentTarget.value.trim() } })} />
+            <MultiSelect
+              label={t('خروجی‌ها', 'Outbounds')}
+              description={t('ترافیک بین این‌ها تقسیم می‌شود', 'Traffic is split between these')}
+              data={outTags.filter((x) => !['direct', 'block'].includes(x))}
+              value={e.selector ?? []}
+              searchable
+              onChange={(v) => setEdit({ ...edit, b: { ...e, selector: v } })}
+            />
+            <Select
+              label={t('روش تقسیم', 'Strategy')}
+              allowDeselect={false}
+              data={STRATEGIES.map((x) => ({ value: x.value, label: lang === 'fa' ? x.fa : x.en }))}
+              value={e.strategy?.type ?? 'random'}
+              onChange={(v) => setEdit({ ...edit, b: { ...e, strategy: { type: v ?? 'random' } } })}
+            />
+            <Select
+              label={t('اگر همه قطع بودند (fallback)', 'If all are down (fallback)')}
+              placeholder={t('هیچ', 'None')}
+              clearable
+              data={outTags}
+              value={e.fallbackTag ?? null}
+              onChange={(v) => setEdit({ ...edit, b: { ...e, fallbackTag: v ?? undefined } })}
+            />
+            <Group justify="flex-end">
+              <Button variant="default" onClick={() => setEdit(null)}>
+                {t('انصراف', 'Cancel')}
+              </Button>
+              <Button
+                disabled={!!tagErr || !(e.selector ?? []).length}
+                onClick={() => {
+                  const b = { ...e };
+                  if (!b.fallbackTag) delete b.fallbackTag;
+                  save(edit.index < 0 ? [...list, b] : list.map((x, j) => (j === edit.index ? b : x)));
+                  setEdit(null);
+                }}
+              >
+                {t('تأیید', 'Done')}
+              </Button>
+            </Group>
+          </Stack>
+        </Modal>
+      )}
+    </Card>
+  );
 }
 
 export function RoutingPanel({ cfg, setCfg, assets }: { cfg: Json; setCfg: (c: Json) => void; assets: Asset[] }) {
@@ -1204,6 +1347,8 @@ export function RoutingPanel({ cfg, setCfg, assets }: { cfg: Json; setCfg: (c: J
           </Stack>
         </Group>
       </Card>
+
+      <BalancersCard cfg={cfg} setCfg={setCfg} outTags={outTags} />
 
       <Group justify="space-between" wrap="wrap">
         <Select
@@ -1525,6 +1670,7 @@ function RuleEditor({
           label={t('دامنه‌ها', 'Domains')}
           help={geoHint}
           data={[
+            'geosite:ir',
             'geosite:category-ir',
             'geosite:category-ads-all',
             'geosite:google',

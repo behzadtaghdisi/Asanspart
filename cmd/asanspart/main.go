@@ -91,8 +91,12 @@ func run(args []string, stdin io.Reader, stdout io.Writer) error {
 			return panelRun(args[2:])
 		case "url":
 			return panelURL(args[2:], stdout)
+		case "backup":
+			return panelBackup(args[2:], stdout)
+		case "restore":
+			return panelRestore(args[2:], stdout)
 		}
-		return errors.New("usage: asanspart panel init|run|url")
+		return errors.New("usage: asanspart panel init|run|url|backup|restore")
 	case "node":
 		switch sub {
 		case "init":
