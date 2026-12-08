@@ -5,9 +5,13 @@ package syncer
 
 import (
 	"context"
+	"crypto/sha256"
+	"encoding/hex"
 	"errors"
 	"fmt"
 	"log/slog"
+	"os"
+	"runtime"
 	"sort"
 	"strings"
 	"sync"
@@ -389,9 +393,44 @@ func (s *Syncer) NodeAction(ctx context.Context, nodeID int64, action string) er
 		case "restart-service":
 			return c.Restart(ctx, "service")
 		case "update":
-			// The node asks its server's updater to install the newest
-			// version; the node restarts on its own.
-			return c.Restart(ctx, "update")
+			// The node gets this panel's own program (same version, no
+			// download on the node: many nodes cannot reach GitHub), and
+			// its updater installs it. A node of another processor type
+			// downloads the newest release itself.
+			st, err := c.Status(ctx)
+			if err != nil {
+				return err
+			}
+			if st.System == nil || st.System.Arch != runtime.GOARCH {
+				return c.Restart(ctx, "update")
+			}
+			prog, err := os.ReadFile(selfPath())
+			if err != nil {
+				return c.Restart(ctx, "update")
+			}
+			sum := sha256.Sum256(prog)
+			go func() {
+				ctx, cancel := context.WithTimeout(context.Background(), 25*time.Minute)
+				defer cancel()
+				if err := s.client(t).PutProgram(ctx, prog, hex.EncodeToString(sum[:])); err != nil {
+					s.log.Error("update node", "node", t.Name, "error", err)
+					return
+				}
+				s.log.Info("update sent to node", "node", t.Name)
+			}()
+			return nil
+		case "singbox-install", "singbox-update":
+			if err := c.SingBox(ctx, "install", ""); err != nil {
+				return err
+			}
+			go s.afterCore(t, func(st *nodeapi.Status) bool { return !st.Cores.SingBox.Installing })
+			return nil
+		case "singbox-uninstall":
+			if err := c.SingBox(ctx, "uninstall", ""); err != nil {
+				return err
+			}
+			go s.afterCore(t, func(st *nodeapi.Status) bool { return !st.Cores.SingBox.Removing })
+			return nil
 		case "stop":
 			return c.Stop(ctx)
 		case "openvpn-install", "openvpn-uninstall":
@@ -456,4 +495,52 @@ func (s *Syncer) ACMEChallenge(ctx context.Context, nodeID int64, token, keyAuth
 		return err
 	}
 	return s.client(t).ACMEChallenge(ctx, token, keyAuth)
+}
+
+// selfPath is this program's file.
+func selfPath() string {
+	if p, err := os.Executable(); err == nil {
+		return p
+	}
+	return "/usr/local/bin/asanspart"
+}
+
+// afterCore syncs a node again once a core finished installing or being
+// removed (done says so), so its inbounds start or stop.
+func (s *Syncer) afterCore(t core.NodeTarget, done func(*nodeapi.Status) bool) {
+	for i := 0; i < 120; i++ {
+		time.Sleep(5 * time.Second)
+		ctx, cancel := context.WithTimeout(context.Background(), 30*time.Second)
+		st, err := s.client(t).Status(ctx)
+		cancel()
+		if err != nil || st.Cores == nil || !done(st) {
+			continue
+		}
+		ctx, cancel = context.WithTimeout(context.Background(), time.Minute)
+		s.SyncNode(ctx, t)
+		cancel()
+		return
+	}
+}
+
+// UploadSingBox installs sing-box on a node from a file the panel was given
+// (a release archive or the program).
+func (s *Syncer) UploadSingBox(ctx context.Context, nodeID int64, archive []byte) error {
+	targets, err := s.svc.NodeTargets(ctx)
+	if err != nil {
+		return err
+	}
+	for _, t := range targets {
+		if t.ID != nodeID {
+			continue
+		}
+		ctx, cancel := context.WithTimeout(ctx, 15*time.Minute)
+		defer cancel()
+		if err := s.client(t).UploadSingBox(ctx, archive); err != nil {
+			return err
+		}
+		go s.afterCore(t, func(st *nodeapi.Status) bool { return !st.Cores.SingBox.Installing })
+		return nil
+	}
+	return core.ErrNodeNotFound
 }

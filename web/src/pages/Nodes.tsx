@@ -233,7 +233,7 @@ export default function Nodes() {
                             {t('به‌روزرسانی نود', 'Update node')}
                           </Menu.Item>
                           <Menu.Item leftSection={<IconCpu size={16} />} onClick={() => setCoresFor(n.id)}>
-                            {t('هسته‌ها (WireGuard / OpenVPN)', 'Cores (WireGuard / OpenVPN)')}
+                            {t('هسته‌ها و به‌روزرسانی (Xray، sing-box، OpenVPN)', 'Cores and updates (Xray, sing-box, OpenVPN)')}
                           </Menu.Item>
                           <Menu.Divider />
                           {n.managed && (

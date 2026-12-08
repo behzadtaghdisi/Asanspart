@@ -3,6 +3,7 @@
 package agent
 
 import (
+	"bytes"
 	"context"
 	"crypto/ecdsa"
 	"crypto/elliptic"
@@ -39,6 +40,7 @@ import (
 	"github.com/behzadtaghdisi/asanspart/internal/node/nodeapi"
 	"github.com/behzadtaghdisi/asanspart/internal/node/ovpn"
 	"github.com/behzadtaghdisi/asanspart/internal/node/psiphon"
+	"github.com/behzadtaghdisi/asanspart/internal/node/singbox"
 	"github.com/behzadtaghdisi/asanspart/internal/probe"
 	"github.com/behzadtaghdisi/asanspart/internal/sysinfo"
 	"github.com/behzadtaghdisi/asanspart/internal/warp"
@@ -234,6 +236,7 @@ type Agent struct {
 
 	psiphon *psiphon.Manager
 	vpn     *ovpn.Manager
+	sb      *singbox.Manager
 
 	// acme answers certificate challenges on port 80 while the panel
 	// issues a certificate for this node's domain.
@@ -283,6 +286,9 @@ func New(cfg Config) (*Agent, error) {
 	a.vpn = ovpn.New(cfg.DataDir, a.guard, cfg.Logger)
 	a.vpn.Installed = a.engine.ResyncOpenVPN
 	a.engine.SetOpenVPN(a.vpn)
+	a.sb = singbox.New(cfg.DataDir, cfg.Logger)
+	a.sb.Installed = a.reapply
+	a.engine.SetSingBox(a.sb)
 	// Xray looks up files such as geoip.dat by name in this folder.
 	if err := os.MkdirAll(a.assetDir(), 0o755); err == nil {
 		os.Setenv("XRAY_LOCATION_ASSET", a.assetDir()) //nolint:errcheck
@@ -390,6 +396,8 @@ func (a *Agent) Handler() http.Handler {
 	mux.HandleFunc("POST /v1/probe", a.probe)
 	mux.HandleFunc("POST /v1/warp", a.warp)
 	mux.HandleFunc("POST /v1/cores/openvpn/{action}", a.openVPNCore)
+	mux.HandleFunc("POST /v1/cores/singbox/{action}", a.singBoxCore)
+	mux.HandleFunc("PUT /v1/program", a.putProgram)
 	mux.HandleFunc("POST /v1/acme", a.acmeChallenge)
 	mux.HandleFunc("PUT /v1/assets/{name}", a.putAsset)
 	mux.HandleFunc("DELETE /v1/assets/{name}", a.deleteAsset)
@@ -445,7 +453,12 @@ func (a *Agent) status(w http.ResponseWriter, r *http.Request) {
 	st.System = &info
 	st.Assets = a.assetHashes()
 	st.Psiphon = a.psiphon.Status()
-	st.Cores = &nodeapi.Cores{WireGuard: nodeapi.WireGuardCore{BuiltIn: true, Running: a.engine.WireGuardTags()}, OpenVPN: a.vpn.Status()}
+	sb := a.sb.Status()
+	if sb.Error == "" {
+		sb.Error = a.engine.SingBoxError()
+	}
+	st.Cores = &nodeapi.Cores{WireGuard: nodeapi.WireGuardCore{BuiltIn: true, Running: a.engine.WireGuardTags()},
+		OpenVPN: a.vpn.Status(), SingBox: sb}
 	writeJSON(w, http.StatusOK, st)
 }
 
@@ -877,4 +890,98 @@ func (a *Agent) Serve(ctx context.Context, ln net.Listener) error {
 		return nil
 	}
 	return err
+}
+
+// reapply runs the last state again from scratch, after sing-box was
+// installed, so the inbounds that need it start.
+func (a *Agent) reapply() {
+	a.mu.Lock()
+	defer a.mu.Unlock()
+	if a.stopped || len(a.last.State.Config) == 0 {
+		return
+	}
+	a.engine.Invalidate()
+	if _, err := a.engine.Apply(context.Background(), a.last.State); err != nil {
+		a.lastError = err.Error()
+		a.log.Error("apply after installing sing-box", "error", err)
+	}
+}
+
+// singBoxCore installs or removes sing-box. "install" takes {"version"}
+// (empty: the newest) and downloads it; "upload" takes a release archive
+// (.tar.gz) or the program as the body, for servers without GitHub.
+func (a *Agent) singBoxCore(w http.ResponseWriter, r *http.Request) {
+	var err error
+	switch r.PathValue("action") {
+	case "install":
+		var req struct {
+			Version string `json:"version"`
+		}
+		json.NewDecoder(io.LimitReader(r.Body, 1<<16)).Decode(&req) //nolint:errcheck
+		err = a.sb.Install(req.Version, nil)
+	case "upload":
+		http.NewResponseController(w).SetReadDeadline(time.Now().Add(15 * time.Minute)) //nolint:errcheck
+		var body []byte
+		body, err = io.ReadAll(io.LimitReader(r.Body, 200<<20))
+		if err == nil {
+			err = a.sb.Install("", body)
+		}
+	case "uninstall":
+		err = a.sb.Uninstall()
+		if err == nil {
+			go a.reapply() // its inbounds stop; WireGuard goes back to the built-in one
+		}
+	default:
+		writeJSON(w, http.StatusNotFound, nodeapi.Error{Error: "unknown action"})
+		return
+	}
+	if err != nil {
+		writeJSON(w, http.StatusConflict, nodeapi.Error{Error: err.Error()})
+		return
+	}
+	writeJSON(w, http.StatusAccepted, a.sb.Status())
+}
+
+// putProgram takes a new version of this program from the panel (for nodes
+// that cannot download it) and has the installer's updater install it.
+func (a *Agent) putProgram(w http.ResponseWriter, r *http.Request) {
+	const dir = "/var/lib/asanspart-update"
+	if st, err := os.Stat(dir); err != nil || !st.IsDir() {
+		writeJSON(w, http.StatusConflict, nodeapi.Error{Error: "the updater is not installed on this server; run the installer's update once"})
+		return
+	}
+	http.NewResponseController(w).SetReadDeadline(time.Now().Add(20 * time.Minute)) //nolint:errcheck
+	body, err := io.ReadAll(io.LimitReader(r.Body, 300<<20))
+	if err != nil {
+		writeJSON(w, http.StatusBadRequest, nodeapi.Error{Error: "reading the program: " + err.Error()})
+		return
+	}
+	sum := sha256.Sum256(body)
+	if want := r.Header.Get("X-Content-Sha256"); want != "" && !strings.EqualFold(want, hex.EncodeToString(sum[:])) {
+		writeJSON(w, http.StatusBadRequest, nodeapi.Error{Error: "the program arrived damaged (checksum differs); try again"})
+		return
+	}
+	if !bytes.HasPrefix(body, []byte("\x7fELF")) {
+		writeJSON(w, http.StatusBadRequest, nodeapi.Error{Error: "not a Linux program"})
+		return
+	}
+	tmp := filepath.Join(dir, "asanspart.new.tmp")
+	if err := os.WriteFile(tmp, body, 0o600); err != nil {
+		writeJSON(w, http.StatusInternalServerError, nodeapi.Error{Error: err.Error()})
+		return
+	}
+	if err := os.Rename(tmp, filepath.Join(dir, "asanspart.new")); err != nil {
+		writeJSON(w, http.StatusInternalServerError, nodeapi.Error{Error: err.Error()})
+		return
+	}
+	a.mu.Lock()
+	a.collect()
+	a.save()
+	a.mu.Unlock()
+	if err := os.WriteFile(filepath.Join(dir, "request"), []byte("node file\n"), 0o600); err != nil {
+		writeJSON(w, http.StatusInternalServerError, nodeapi.Error{Error: err.Error()})
+		return
+	}
+	a.log.Info("update from the panel's program requested")
+	writeJSON(w, http.StatusOK, map[string]string{})
 }

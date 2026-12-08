@@ -172,7 +172,8 @@ func (s *Server) nodeAction(r *http.Request, a *core.Actor) (any, error) {
 	}
 	action := r.PathValue("action")
 	switch action {
-	case "sync", "restart-xray", "restart-service", "update", "openvpn-install", "openvpn-uninstall":
+	case "sync", "restart-xray", "restart-service", "update", "openvpn-install", "openvpn-uninstall",
+		"singbox-install", "singbox-update", "singbox-uninstall":
 	default:
 		return nil, &core.Error{Kind: core.KindNotFound, Code: "not_found", Message: "unknown action"}
 	}
@@ -332,10 +333,10 @@ func (s *Server) subscription(w http.ResponseWriter, r *http.Request, token stri
 		case err != nil:
 			s.log.Error("subscription device", "error", err)
 		case v == core.DeviceOverLimit:
-			sub.Blocked = "📵 سقف دستگاه پر است — Device limit reached"
+			sub.Blocked = core.ExpandTemplate(set.Messages.WithDefaults().DeviceLimit, s.svc.TemplateValues(u, s.subURL(r, token)))
 			sub.Links = []string{core.Placeholder(sub.Blocked)}
 		case v == core.DeviceUnknown:
-			sub.Blocked = "📵 این برنامه شناسه‌ی دستگاه نمی‌فرستد؛ از Happ یا v2RayTun استفاده کن — Use an app that sends a device id"
+			sub.Blocked = core.ExpandTemplate(set.Messages.WithDefaults().NoDeviceID, s.svc.TemplateValues(u, s.subURL(r, token)))
 			sub.Links = []string{core.Placeholder(sub.Blocked)}
 		}
 	}

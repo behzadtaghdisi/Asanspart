@@ -32,9 +32,16 @@ import { AreaF, MultiF, NumF, SelectF, SwitchF, TagsF, TextF, getPath, removePat
 
 // --- helpers ---------------------------------------------------------------------
 
-export const MANAGED = ['vless', 'vmess', 'trojan', 'shadowsocks', 'wireguard', 'openvpn'];
+export const MANAGED = ['vless', 'vmess', 'trojan', 'shadowsocks', 'wireguard', 'openvpn', 'singbox'];
 /** Protocols without Xray transport and TLS settings. */
-const NO_STREAM = ['shadowsocks', 'wireguard', 'openvpn'];
+const NO_STREAM = ['shadowsocks', 'wireguard', 'openvpn', 'singbox'];
+/** sing-box inbound types the panel runs on nodes that have sing-box. */
+export const SINGBOX_TYPES: { value: string; label: string }[] = [
+  { value: 'hysteria2', label: 'Hysteria2' },
+  { value: 'tuic', label: 'TUIC v5' },
+  { value: 'anytls', label: 'AnyTLS' },
+  { value: 'naive', label: 'NaiveProxy' },
+];
 const SS2022 = ['2022-blake3-aes-128-gcm', '2022-blake3-aes-256-gcm', '2022-blake3-chacha20-poly1305'];
 const SS_METHODS = [...SS2022, 'aes-128-gcm', 'aes-256-gcm', 'chacha20-ietf-poly1305', 'xchacha20-ietf-poly1305'];
 const TRANSPORTS = ['raw', 'xhttp', 'ws', 'grpc', 'httpupgrade', 'kcp'];
@@ -96,6 +103,16 @@ export function problems(raw: Json, t: (fa: string, en: string) => string): stri
   if (proto === 'wireguard') {
     const err = rangeProblem(getPath(raw, '_asp.subnet') || '10.112.0.0/12', 8, 16, t);
     if (err) p.push(err);
+    if (getPath(raw, '_asp.engine') === 'singbox' && getPath(raw, '_asp.obfs.enabled'))
+      p.push(t('استتار AmneziaWG فقط با WireGuard داخلی نود کار می‌کند، نه sing-box', 'AmneziaWG obfuscation works only on the built-in WireGuard, not on sing-box'));
+  }
+  if (proto === 'singbox') {
+    const typ = getPath(raw, 'settings.type');
+    if (!SINGBOX_TYPES.some((x) => x.value === typ)) p.push(t('نوع sing-box را انتخاب کن', 'Choose the sing-box type'));
+    const tls = getPath(raw, 'settings.tls') ?? {};
+    if (typ !== 'naive' && !tls.enabled) p.push(t(`${typ} بدون TLS کار نمی‌کند؛ گواهی انتخاب کن`, `${typ} needs TLS; choose a certificate`));
+    if (tls.enabled && !(tls._aspCertId > 0) && !(tls.certificate?.length && tls.key?.length) && !(tls.certificate_path && tls.key_path))
+      p.push(t('گواهی TLS انتخاب نشده', 'No TLS certificate chosen'));
   }
   if (proto === 'openvpn' && getPath(raw, 'settings.subnet')) {
     const err = rangeProblem(getPath(raw, 'settings.subnet'), 8, 29, t);
@@ -131,6 +148,7 @@ export function rangeProblem(v: string, minBits: number, maxBits: number, t: (fa
 export function summary(raw: Json) {
   if (raw.protocol === 'wireguard') return `udp : ${raw.port}`;
   if (raw.protocol === 'openvpn') return `${raw.settings?.proto === 'tcp' ? 'tcp' : 'udp'} : ${raw.port}`;
+  if (raw.protocol === 'singbox') return `sing-box ${raw.settings?.type ?? ''} : ${raw.port}`;
   const sec = security(raw);
   return `${raw.protocol === 'shadowsocks' ? 'tcp,udp' : network(raw)}${sec !== 'none' ? ' + ' + sec : ''} : ${raw.port}`;
 }
@@ -312,6 +330,44 @@ export const TEMPLATES: Template[] = [
     make: async (tag) => ({ tag, port: 1194, ...openvpnInbound() }),
   },
   {
+    key: 'wireguard-singbox',
+    fa: 'WireGuard روی sing-box',
+    en: 'WireGuard on sing-box',
+    hint: ['اول sing-box را روی نود نصب کن', 'Install sing-box on the node first'],
+    make: async (tag) => {
+      const w = await wireguardInbound();
+      return { tag, port: 51821, ...w, _asp: { ...w._asp, engine: 'singbox' } };
+    },
+  },
+  {
+    key: 'hysteria2-singbox',
+    fa: 'Hysteria2 (sing-box)',
+    en: 'Hysteria2 (sing-box)',
+    hint: ['sing-box روی نود و یک گواهی لازم است', 'Needs sing-box on the node and a certificate'],
+    make: async (tag) => ({ tag, port: 8443, ...singboxInbound('hysteria2') }),
+  },
+  {
+    key: 'tuic-singbox',
+    fa: 'TUIC v5 (sing-box)',
+    en: 'TUIC v5 (sing-box)',
+    hint: ['sing-box روی نود و یک گواهی لازم است', 'Needs sing-box on the node and a certificate'],
+    make: async (tag) => ({ tag, port: 8444, ...singboxInbound('tuic') }),
+  },
+  {
+    key: 'anytls-singbox',
+    fa: 'AnyTLS (sing-box)',
+    en: 'AnyTLS (sing-box)',
+    hint: ['sing-box روی نود و یک گواهی لازم است', 'Needs sing-box on the node and a certificate'],
+    make: async (tag) => ({ tag, port: 8445, ...singboxInbound('anytls') }),
+  },
+  {
+    key: 'naive-singbox',
+    fa: 'NaiveProxy (sing-box)',
+    en: 'NaiveProxy (sing-box)',
+    hint: ['sing-box روی نود و یک گواهی لازم است', 'Needs sing-box on the node and a certificate'],
+    make: async (tag) => ({ tag, port: 8446, ...singboxInbound('naive') }),
+  },
+  {
     key: 'ss2022',
     fa: 'Shadowsocks 2022',
     en: 'Shadowsocks 2022',
@@ -332,6 +388,16 @@ export const TEMPLATES: Template[] = [
 async function wireguardInbound(): Promise<Json> {
   const k = await post<{ privateKey: string; publicKey: string }>('/tools/wireguard-keys');
   return { protocol: 'wireguard', settings: { secretKey: k.privateKey, mtu: 1420 }, _asp: { subnet: '10.112.0.0/12' } };
+}
+
+/** singboxInbound is a new sing-box inbound of a type, with sensible settings. */
+export function singboxInbound(type: string): Json {
+  const tls = { enabled: true, alpn: type === 'hysteria2' || type === 'tuic' ? ['h3'] : undefined };
+  const settings: Json = { type, tls };
+  if (type === 'hysteria2') settings.obfs = { type: 'salamander', password: hex(12) };
+  if (type === 'tuic') settings.congestion_control = 'bbr';
+  if (!tls.alpn) delete tls.alpn;
+  return { protocol: 'singbox', settings };
 }
 
 function openvpnInbound(): Json {
@@ -429,7 +495,7 @@ export function InboundEditor({
                   {t('امنیت', 'Security')}
                 </Tabs.Tab>
               )}
-              {proto !== 'wireguard' && proto !== 'openvpn' && (
+              {proto !== 'wireguard' && proto !== 'openvpn' && proto !== 'singbox' && (
                 <Tabs.Tab value="sniffing" leftSection={<IconRadar size={15} />}>
                   {t('Sniffing', 'Sniffing')}
                 </Tabs.Tab>
@@ -549,6 +615,10 @@ function BasicsTab(b: TabProps) {
   const { t } = useI18n();
   const raw = b.value;
   const changeProtocol = async (p: string) => {
+    if (p.startsWith('singbox:')) {
+      b.onChange({ tag: raw.tag, listen: raw.listen, port: raw.port, _asp: raw._asp?.trafficMultiplier !== undefined ? { trafficMultiplier: raw._asp.trafficMultiplier } : undefined, ...singboxInbound(p.slice(8)) });
+      return;
+    }
     if (p === 'wireguard' || p === 'openvpn') {
       const base = { tag: raw.tag, listen: raw.listen, port: raw.port };
       b.onChange(p === 'wireguard' ? { ...base, ...(await wireguardInbound()) } : { ...base, ...openvpnInbound() });
@@ -582,9 +652,9 @@ function BasicsTab(b: TabProps) {
         />
         <Select
           label={t('پروتکل', 'Protocol')}
-          value={raw.protocol}
+          value={raw.protocol === 'singbox' ? `singbox:${raw.settings?.type ?? 'hysteria2'}` : raw.protocol}
           allowDeselect={false}
-          onChange={(v) => v && MANAGED.includes(v) && changeProtocol(v)}
+          onChange={(v) => v && (MANAGED.includes(v) || v.startsWith('singbox:')) && changeProtocol(v)}
           data={[
             {
               group: 'Xray',
@@ -603,11 +673,8 @@ function BasicsTab(b: TabProps) {
               ],
             },
             {
-              group: t('مرحله‌ی بعد', 'Coming next'),
-              items: [
-                { value: 'amneziawg', label: 'AmneziaWG', disabled: true },
-                { value: 'hysteria', label: 'Hysteria2', disabled: true },
-              ],
+              group: t('sing-box (نصب روی نود)', 'sing-box (installed on the node)'),
+              items: SINGBOX_TYPES.map((x) => ({ value: `singbox:${x.value}`, label: x.label })),
             },
           ]}
         />
@@ -658,6 +725,7 @@ function ProtocolTab(b: TabProps) {
 
   if (p === 'wireguard') return <WireGuardSettings {...b} />;
   if (p === 'openvpn') return <OpenVPNSettings {...b} />;
+  if (p === 'singbox') return <SingBoxSettings {...b} />;
   if (p === 'shadowsocks') {
     const method = getPath(raw, 'settings.method') ?? SS2022[0];
     return (
@@ -1609,8 +1677,27 @@ function WireGuardSettings(b: TabProps) {
       .then((r) => setPub(r.publicKey))
       .catch(() => setPub(''));
   }, [priv]);
+  const onSingBox = getPath(raw, '_asp.engine') === 'singbox';
   return (
     <Stack>
+      <Section title={t('هسته', 'Core')}>
+        <SegmentedControl
+          value={onSingBox ? 'singbox' : 'builtin'}
+          onChange={(v) => b.onChange(setPath(raw, '_asp.engine', v === 'singbox' ? 'singbox' : undefined))}
+          data={[
+            { value: 'builtin', label: t('داخل نود (با AmneziaWG)', 'Built into the node (with AmneziaWG)') },
+            { value: 'singbox', label: 'sing-box' },
+          ]}
+        />
+        <Text size="xs" c="dimmed">
+          {onSingBox
+            ? t(
+                'روی نودهایی که sing-box دارند با WireGuard خود sing-box اجرا می‌شود (نصب از نودها ← هسته‌ها)؛ نودهای بدون sing-box همان WireGuard داخلی را اجرا می‌کنند.',
+                'Runs on sing-box’s own WireGuard on nodes that have sing-box (install it under Nodes → Cores); nodes without sing-box run the built-in one.',
+              )
+            : t('WireGuard داخل خود نود؛ نصب نمی‌خواهد.', 'The node’s own WireGuard; nothing to install.')}
+        </Text>
+      </Section>
       <Section title={t('کلید سرور', 'Server key')}>
         <TextF
           {...b}
@@ -1653,7 +1740,7 @@ function WireGuardSettings(b: TabProps) {
         </SimpleGrid>
         <TagsF {...b} path="_asp.dns" label={t('DNS کاربر', 'Users’ DNS')} placeholder="1.1.1.1" data={['1.1.1.1', '8.8.8.8', '9.9.9.9']} />
       </Section>
-      <WGObfsSection {...b} />
+      {!onSingBox && <WGObfsSection {...b} />}
     </Stack>
   );
 }
@@ -1752,6 +1839,7 @@ function WGObfsSection(b: TabProps) {
 
 function OpenVPNSettings(b: TabProps) {
   const { t } = useI18n();
+  const raw = b.value;
   return (
     <Stack>
       <Alert variant="light" color="orange" p="xs">
@@ -1767,6 +1855,168 @@ function OpenVPNSettings(b: TabProps) {
         <TextF {...b} path="settings.subnet" label={t('محدوده‌ی IP کاربرها', 'Users’ address range')} placeholder="10.8.0.0/16" mono />
       </SimpleGrid>
       <TagsF {...b} path="settings.dns" label={t('DNS کاربر', 'Users’ DNS')} placeholder="1.1.1.1" data={['1.1.1.1', '8.8.8.8', '9.9.9.9']} />
+      <Section title={t('گواهی سرور', 'Server certificate')}>
+        <PanelCertSelect
+          value={getPath(raw, '_asp.certId')}
+          allowNone={t('گواهی خود پنل برای OpenVPN (پیش‌فرض)', 'The panel’s own OpenVPN certificate (default)')}
+          onChange={(id) => b.onChange(setPath(raw, '_asp.certId', id || undefined))}
+          help={t(
+            'با یک گواهی معتبر (مثلاً Let’s Encrypt) برنامه‌ها نام دامنه‌ی سرور را بررسی می‌کنند؛ آدرس هاست را همان دامنه بگذار.',
+            'With a trusted certificate (such as Let’s Encrypt) apps check the server’s domain; set the host address to that domain.',
+          )}
+        />
+      </Section>
+      <Section title={t('مسیر ترافیک', 'Traffic route')}>
+        <SwitchF
+          {...b}
+          path="_asp.direct"
+          label={t('مستقیم از IP نود (بدون مسیریابی)', 'Straight out of the node’s IP (no routing)')}
+          help={t(
+            'خاموش (پیش‌فرض): ترافیک کاربرهای OpenVPN از مسیریابی و اوت‌باندهای پنل (WARP، Psiphon، لود بالانسر) می‌گذرد.',
+            'Off (default): OpenVPN users’ traffic goes through the panel’s routing and outbounds (WARP, Psiphon, balancers).',
+          )}
+        />
+      </Section>
+    </Stack>
+  );
+}
+
+/** PanelCertSelect picks one of the panel's valid certificates by id. */
+function PanelCertSelect({
+  value,
+  onChange,
+  onPick,
+  allowNone,
+  help,
+}: {
+  value?: number;
+  onChange: (id: number) => void;
+  onPick?: (c: Certificate) => void;
+  allowNone?: string;
+  help?: string;
+}) {
+  const { t } = useI18n();
+  const certs = useQuery({ queryKey: ['certificates'], queryFn: () => get<Certificate[]>('/certificates') });
+  const valid = (certs.data ?? []).filter((c) => c.status === 'valid');
+  const data = [
+    ...(allowNone ? [{ value: '0', label: allowNone }] : []),
+    ...valid.map((c) => ({ value: String(c.id), label: `${c.name} · ${c.domains.join(', ')}` })),
+  ];
+  return (
+    <Select
+      label={t('گواهی', 'Certificate')}
+      description={help ?? t('از صفحه‌ی «گواهی‌ها»؛ بعد از هر تمدید به نودها می‌رود', 'From the “Certificates” page; sent to nodes after each renewal')}
+      data={data}
+      value={value ? String(value) : allowNone ? '0' : null}
+      allowDeselect={false}
+      error={!allowNone && !value ? t('یک گواهی انتخاب کن (یا اول در صفحه‌ی گواهی‌ها بگیر)', 'Pick a certificate (or get one on the Certificates page first)') : undefined}
+      onChange={(v) => {
+        const id = Number(v) || 0;
+        onChange(id);
+        const c = valid.find((x) => x.id === id);
+        if (c && onPick) onPick(c);
+      }}
+    />
+  );
+}
+
+/** SingBoxSettings edits an inbound that runs on the node's sing-box. */
+function SingBoxSettings(b: TabProps) {
+  const { t } = useI18n();
+  const raw = b.value;
+  const typ: string = getPath(raw, 'settings.type') ?? 'hysteria2';
+  const tlsOn = !!getPath(raw, 'settings.tls.enabled');
+  const pickCert = (c: Certificate) => {
+    let next = setPath(raw, 'settings.tls.enabled', true);
+    next = setPath(next, 'settings.tls._aspCertId', c.id);
+    const name = c.domains.find((d) => !d.startsWith('*.') && !/^[\d.]+$|:/.test(d));
+    if (name) next = setPath(next, 'settings.tls.server_name', name);
+    next = c.selfSigned ? setPath(next, '_asp.allowInsecure', true) : removePath(next, '_asp.allowInsecure');
+    b.onChange(next);
+  };
+  return (
+    <Stack>
+      <Alert variant="light" color="orange" p="xs">
+        <Text size="xs">
+          {t(
+            'این اینباند با sing-box اجرا می‌شود: اول sing-box را از «نودها ← هسته‌ها» روی نود نصب کن. ترافیک کاربرها مثل بقیه‌ی اینباندها شمرده و از مسیریابی پنل (WARP، Psiphon، لود بالانسر) رد می‌شود.',
+            'This inbound runs on sing-box: install sing-box on the node under Nodes → Cores first. Users’ traffic is counted and goes through the panel’s routing (WARP, Psiphon, balancers) like any other inbound.',
+          )}
+        </Text>
+      </Alert>
+      <Section title="TLS">
+        {typ === 'naive' && (
+          <Switch
+            checked={tlsOn}
+            onChange={(e) => b.onChange(setPath(raw, 'settings.tls.enabled', e.currentTarget.checked || undefined))}
+            label={t('TLS روی خود اینباند', 'TLS on the inbound itself')}
+            description={t('خاموش فقط پشت یک پروکسی TLS دیگر', 'Off only behind another TLS proxy')}
+          />
+        )}
+        {(tlsOn || typ !== 'naive') && (
+          <>
+            <PanelCertSelect value={getPath(raw, 'settings.tls._aspCertId')} onChange={() => undefined} onPick={pickCert} />
+            <SimpleGrid cols={{ base: 1, sm: 2 }}>
+              <TextF {...b} path="settings.tls.server_name" label="SNI" placeholder="example.com" mono />
+              <TagsF {...b} path="settings.tls.alpn" label="ALPN" data={['h3', 'h2', 'http/1.1']} />
+            </SimpleGrid>
+          </>
+        )}
+      </Section>
+      {typ === 'hysteria2' && (
+        <Section title="Hysteria2">
+          <SimpleGrid cols={{ base: 1, sm: 2 }}>
+            <NumF {...b} path="settings.up_mbps" label={t('سرعت ارسال سرور (Mbps)', 'Server upload (Mbps)')} min={0} help={t('برای کنترل ازدحام Brutal؛ خالی یعنی BBR', 'For Brutal congestion control; empty means BBR')} />
+            <NumF {...b} path="settings.down_mbps" label={t('سرعت دریافت سرور (Mbps)', 'Server download (Mbps)')} min={0} />
+          </SimpleGrid>
+          <Switch
+            checked={getPath(raw, 'settings.obfs.type') === 'salamander'}
+            onChange={(e) => b.onChange(setPath(raw, 'settings.obfs', e.currentTarget.checked ? { type: 'salamander', password: hex(12) } : undefined))}
+            label={t('استتار Salamander', 'Salamander obfuscation')}
+            description={t('بسته‌ها شبیه QUIC نیستند؛ در بعضی شبکه‌ها بهتر رد می‌شوند', 'Packets no longer look like QUIC; gets through some networks better')}
+          />
+          {getPath(raw, 'settings.obfs.type') === 'salamander' && <TextF {...b} path="settings.obfs.password" label={t('رمز استتار', 'Obfuscation password')} mono />}
+          <SimpleGrid cols={{ base: 1, sm: 2 }}>
+            <SwitchF {...b} path="settings.ignore_client_bandwidth" label={t('نادیده گرفتن سرعت اعلامی کاربر', 'Ignore client bandwidth')} />
+            <TextF {...b} path="settings.masquerade" label="Masquerade" placeholder="https://www.bing.com" mono help={t('چیزی که مرورگرها در این آدرس می‌بینند', 'What browsers see at this address')} />
+          </SimpleGrid>
+        </Section>
+      )}
+      {typ === 'tuic' && (
+        <Section title="TUIC">
+          <SimpleGrid cols={{ base: 1, sm: 2 }}>
+            <SelectF {...b} path="settings.congestion_control" label={t('کنترل ازدحام', 'Congestion control')} data={['bbr', 'cubic', 'new_reno']} />
+            <TextF {...b} path="settings.heartbeat" label="Heartbeat" placeholder="10s" mono />
+            <TextF {...b} path="settings.auth_timeout" label="Auth timeout" placeholder="3s" mono />
+            <SwitchF {...b} path="settings.zero_rtt_handshake" label="0-RTT" />
+          </SimpleGrid>
+        </Section>
+      )}
+      {typ === 'anytls' && (
+        <Section title="AnyTLS">
+          <Text size="xs" c="dimmed">
+            {t('اندازه‌ی بسته‌ها با padding تصادفی پنهان می‌شود؛ تنظیم بیشتر در تب JSON (padding_scheme).', 'Packet sizes are hidden with random padding; more in the JSON tab (padding_scheme).')}
+          </Text>
+        </Section>
+      )}
+      {typ === 'naive' && (
+        <Section title="NaiveProxy">
+          <SelectF {...b} path="settings.network" label={t('شبکه', 'Network')} data={[{ value: 'tcp', label: 'HTTP/2 (TCP)' }, { value: 'udp', label: 'HTTP/3 (QUIC)' }]} clearable />
+          <Text size="xs" c="dimmed">
+            {t('نام کاربری در لینک، شناسه‌ی عددی کاربر است.', 'The username in links is the user’s numeric id.')}
+          </Text>
+        </Section>
+      )}
+      <Section title={t('تنظیمات لینک کاربر', 'User link settings')}>
+        <SimpleGrid cols={{ base: 1, sm: 2 }}>
+          <TextF {...b} path="_asp.sni" label={t('SNI در لینک', 'SNI in links')} help={t('اگر با SNI سرور فرق دارد', 'When it differs from the server SNI')} />
+          {typ === 'anytls' && <SelectF {...b} path="_asp.fingerprint" label="uTLS fingerprint" data={FINGERPRINTS} placeholder="chrome" clearable />}
+        </SimpleGrid>
+        <SwitchF {...b} path="_asp.allowInsecure" label={t('گواهی نامعتبر مجاز (برای گواهی خودامضا)', 'Allow insecure (for a self-signed certificate)')} />
+      </Section>
+      <Text size="xs" c="dimmed">
+        {t('همه‌ی تنظیمات sing-box (مثل padding، masquerade پیشرفته، multiplex) در تب JSON زیر settings قابل ویرایش است.', 'Every sing-box option (padding, advanced masquerade, multiplex…) can be edited under settings in the JSON tab.')}
+      </Text>
     </Stack>
   );
 }

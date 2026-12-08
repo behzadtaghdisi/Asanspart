@@ -1,0 +1,1 @@
+import{c as o}from"./index-BkUuN-qZ.js";const a=[["path",{d:"M19 18a3.5 3.5 0 0 0 0 -7h-1a5 4.5 0 0 0 -11 -2a4.6 4.4 0 0 0 -2.1 8.4",key:"svg-0"}],["path",{d:"M12 13l0 9",key:"svg-1"}],["path",{d:"M9 19l3 3l3 -3",key:"svg-2"}]],t=o("outline","cloud-download","CloudDownload",a);export{t as I};

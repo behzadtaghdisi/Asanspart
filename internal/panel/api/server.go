@@ -286,6 +286,7 @@ func (s *Server) routes() {
 	s.certificateRoutes()
 	s.migrateRoutes()
 	s.updateRoutes()
+	s.coreRoutes()
 	m.HandleFunc("GET /api/audit", s.authed(s.listAudit))
 	m.HandleFunc("POST /api/tools/parse-outbound", s.authed(s.parseOutbound))
 	m.HandleFunc("GET /api/dashboard", s.authed(func(r *http.Request, a *core.Actor) (any, error) {
@@ -307,6 +308,7 @@ func (s *Server) authed(h handler) http.HandlerFunc {
 			return
 		}
 		ctx := context.WithValue(r.Context(), ctxKey{}, a)
+		ctx = context.WithValue(ctx, writerKey{}, w)
 		v, err := h(r.WithContext(ctx), a)
 		if err != nil {
 			s.writeError(w, r, err)
@@ -512,4 +514,13 @@ func (s *Server) writeError(w http.ResponseWriter, r *http.Request, err error) {
 	}
 	s.log.Error("request failed", "method", r.Method, "path", r.URL.Path, "error", err)
 	writeJSON(w, http.StatusInternalServerError, map[string]string{"error": "internal error", "code": "internal"})
+}
+
+type writerKey struct{}
+
+// responseWriterOf returns the response writer of a request handled by
+// authed, for handlers that need more time to read a large upload.
+func responseWriterOf(r *http.Request) http.ResponseWriter {
+	w, _ := r.Context().Value(writerKey{}).(http.ResponseWriter)
+	return w
 }

@@ -216,6 +216,15 @@ export interface Node {
 export interface NodeCores {
   wireguard: { builtIn: boolean; running?: string[] };
   openvpn: { installed: boolean; installing?: boolean; removing?: boolean; version?: string; running?: string[]; error?: string };
+  singbox?: { installed: boolean; installing?: boolean; removing?: boolean; version?: string; running?: boolean; inbounds?: string[]; error?: string };
+}
+
+/** CoreVersions is what nodes are compared with (GET /api/cores/versions). */
+export interface CoreVersions {
+  panel: string;
+  xray: string;
+  latest?: string;
+  singbox?: string;
 }
 
 export interface Host {
@@ -328,6 +337,17 @@ export interface SubSettings {
   linkPath?: string;
   /** more paths that also serve subscriptions */
   extraPaths?: string[] | null;
+  /** what users see instead of their configs; empty ones use the defaults */
+  messages?: SubMessages;
+}
+
+export interface SubMessages {
+  disabled?: string;
+  expired?: string;
+  limited?: string;
+  paused?: string;
+  deviceLimit?: string;
+  noDeviceId?: string;
 }
 
 export interface Dashboard {

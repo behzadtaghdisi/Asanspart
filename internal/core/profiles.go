@@ -141,7 +141,7 @@ func (in *ProfileInput) validate() ([]xrayconf.Inbound, json.RawMessage, error) 
 		}
 	}
 	if managed == 0 {
-		return nil, nil, errInvalid("config", "no_user_inbounds", "the config needs at least one VLESS, VMess, Trojan, Shadowsocks, Hysteria, WireGuard or OpenVPN inbound")
+		return nil, nil, errInvalid("config", "no_user_inbounds", "the config needs at least one VLESS, VMess, Trojan, Shadowsocks, Hysteria, WireGuard, OpenVPN or sing-box inbound")
 	}
 	return inbounds, stripped, nil
 }

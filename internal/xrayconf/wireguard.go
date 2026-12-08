@@ -279,3 +279,13 @@ func (o *WGObfs) ClientLines() string {
 	}
 	return s
 }
+
+// WGPrivateStd returns a WireGuard private key in standard base64, as
+// sing-box wants it (the panel also accepts URL-safe base64).
+func WGPrivateStd(private string) (string, error) {
+	k, err := wgKey(private)
+	if err != nil {
+		return "", err
+	}
+	return base64.StdEncoding.EncodeToString(k), nil
+}

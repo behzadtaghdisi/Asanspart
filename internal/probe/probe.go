@@ -29,6 +29,16 @@ import (
 // TraceURL answers with the visitor's address ("ip=") and country ("loc=").
 var TraceURL = "https://www.cloudflare.com/cdn-cgi/trace"
 
+// FallbackURLs are tried in order when TraceURL cannot be reached through
+// the outbound, since one site may be blocked where another is not (in
+// Iran www.cloudflare.com often is). Pages that are not a Cloudflare trace
+// only show that the outbound works, without the exit address.
+var FallbackURLs = []string{
+	"https://1.1.1.1/cdn-cgi/trace",
+	"http://www.cloudflare.com/cdn-cgi/trace",
+	"https://www.gstatic.com/generate_204",
+}
+
 // Result is what a test found.
 type Result struct {
 	OK bool `json:"ok"`
@@ -104,9 +114,9 @@ func Through(ctx context.Context, dial func(ctx context.Context, addr string) (n
 	}
 	defer tr.CloseIdleConnections()
 	hc := &http.Client{Transport: tr}
-	get := func() (string, time.Duration, error) {
+	get := func(url string) (string, time.Duration, error) {
 		start := time.Now()
-		req, _ := http.NewRequestWithContext(ctx, http.MethodGet, TraceURL, nil)
+		req, _ := http.NewRequestWithContext(ctx, http.MethodGet, url, nil)
 		res, err := hc.Do(req)
 		if err != nil {
 			return "", 0, err
@@ -116,12 +126,24 @@ func Through(ctx context.Context, dial func(ctx context.Context, addr string) (n
 		if err != nil {
 			return "", 0, err
 		}
-		if res.StatusCode != http.StatusOK {
+		if res.StatusCode != http.StatusOK && res.StatusCode != http.StatusNoContent {
 			return "", 0, fmt.Errorf("the test page answered %s", res.Status)
 		}
 		return string(body), time.Since(start), nil
 	}
-	body, first, err := get()
+	var (
+		body  string
+		first time.Duration
+		err   error
+		url   string
+	)
+	for _, url = range append([]string{TraceURL}, FallbackURLs...) {
+		if body, first, err = get(url); err == nil || ctx.Err() != nil {
+			break
+		}
+		// The next site gets a fresh connection.
+		tr.CloseIdleConnections()
+	}
 	if err != nil {
 		return Result{Error: clean(err)}
 	}
@@ -140,7 +162,7 @@ func Through(ctx context.Context, dial func(ctx context.Context, addr string) (n
 	}
 	best := time.Duration(0)
 	for range 3 {
-		if _, d, err := get(); err == nil && (best == 0 || d < best) {
+		if _, d, err := get(url); err == nil && (best == 0 || d < best) {
 			best = d
 		}
 	}
@@ -156,11 +178,16 @@ func ms(d time.Duration) int { return max(1, int(d.Round(time.Millisecond)/time.
 func clean(err error) string {
 	var ue interface{ Unwrap() error }
 	if errors.As(err, &ue) && errors.Is(err, context.DeadlineExceeded) {
-		return "timed out"
+		return "timed out: the outbound's server did not answer"
 	}
 	s := err.Error()
-	if strings.Contains(s, "deadline exceeded") || strings.Contains(s, "Client.Timeout") {
-		return "timed out"
+	switch {
+	case strings.Contains(s, "deadline exceeded") || strings.Contains(s, "Client.Timeout"):
+		return "timed out: the outbound's server did not answer"
+	case errors.Is(err, io.EOF) || errors.Is(err, io.ErrUnexpectedEOF) || strings.HasSuffix(s, ": EOF") || strings.Contains(s, "connection reset"):
+		// Xray closes the connection when the outbound fails, so the test
+		// page sees only an empty answer.
+		return "the outbound closed the connection: its server is not reachable from here, refused the settings (wrong key, UUID, SNI or transport), or the connection is filtered (" + s + ")"
 	}
 	return s
 }

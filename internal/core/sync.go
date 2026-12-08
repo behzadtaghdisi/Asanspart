@@ -7,6 +7,7 @@ import (
 	"encoding/json"
 	"errors"
 	"math"
+	"strings"
 	"time"
 
 	"github.com/jackc/pgx/v5"
@@ -120,7 +121,15 @@ func (s *Service) DesiredState(ctx context.Context, nodeID int64) (engine.State,
 	if err != nil {
 		return engine.State{}, "", err
 	}
-	rows, err := s.DB.Query(ctx, `SELECT i.id, i.tag FROM node_inbounds ni JOIN inbounds i ON i.id = ni.inbound_id WHERE ni.node_id = $1`, nodeID)
+	// Nodes older than sing-box support would hand a sing-box inbound to
+	// Xray, which refuses the whole config; they do not get one. A node that
+	// supports it reports a "singbox" core.
+	var cores []byte
+	if err := s.DB.QueryRow(ctx, `SELECT coalesce(cores::text, '') FROM nodes WHERE id = $1`, nodeID).Scan(&cores); err != nil && !errors.Is(err, pgx.ErrNoRows) {
+		return engine.State{}, "", err
+	}
+	singBoxOK := strings.Contains(string(cores), `"singbox"`)
+	rows, err := s.DB.Query(ctx, `SELECT i.id, i.tag, i.protocol FROM node_inbounds ni JOIN inbounds i ON i.id = ni.inbound_id WHERE ni.node_id = $1`, nodeID)
 	if err != nil {
 		return engine.State{}, "", err
 	}
@@ -129,10 +138,13 @@ func (s *Service) DesiredState(ctx context.Context, nodeID int64) (engine.State,
 	var ids []int64
 	for rows.Next() {
 		var id int64
-		var tag string
-		if err := rows.Scan(&id, &tag); err != nil {
+		var tag, protocol string
+		if err := rows.Scan(&id, &tag, &protocol); err != nil {
 			rows.Close()
 			return engine.State{}, "", err
+		}
+		if protocol == xrayconf.SingBox && !singBoxOK {
+			continue
 		}
 		tagOf[id], active[tag] = tag, true
 		ids = append(ids, id)

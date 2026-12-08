@@ -114,6 +114,9 @@ func ClientSpec(in *Inbound, c Client, address string, port int) (*outbound.Spec
 	if in.Protocol == WireGuard {
 		return wireGuardSpec(in, c, s)
 	}
+	if in.Protocol == SingBox {
+		return singBoxSpec(in, c, s)
+	}
 
 	switch in.Protocol {
 	case VLESS:

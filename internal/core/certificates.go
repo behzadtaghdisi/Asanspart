@@ -156,7 +156,16 @@ func (s *Service) certificateUse(ctx context.Context) (map[int64][]string, error
 func walkCertRefs(config []byte, fn func(tag string, id int64)) {
 	var root struct {
 		Inbounds []struct {
-			Tag    string `json:"tag"`
+			Tag   string `json:"tag"`
+			Hints struct {
+				CertID int64 `json:"certId"`
+			} `json:"_asp"`
+			// A sing-box inbound's TLS.
+			Settings struct {
+				TLS struct {
+					CertID int64 `json:"_aspCertId"`
+				} `json:"tls"`
+			} `json:"settings"`
 			Stream struct {
 				TLS struct {
 					Certificates []struct {
@@ -170,6 +179,12 @@ func walkCertRefs(config []byte, fn func(tag string, id int64)) {
 		return
 	}
 	for _, in := range root.Inbounds {
+		if in.Hints.CertID > 0 {
+			fn(in.Tag, in.Hints.CertID) // an OpenVPN inbound's certificate
+		}
+		if in.Settings.TLS.CertID > 0 {
+			fn(in.Tag, in.Settings.TLS.CertID)
+		}
 		for _, c := range in.Stream.TLS.Certificates {
 			if c.ID > 0 {
 				fn(in.Tag, c.ID)
@@ -481,6 +496,22 @@ func (s *Service) injectCertificates(ctx context.Context, config []byte) ([]byte
 	inbounds, _ := root["inbounds"].([]any)
 	for _, raw := range inbounds {
 		in, _ := raw.(map[string]any)
+		// sing-box inbounds keep their TLS in settings, in sing-box's form.
+		if settings, _ := in["settings"].(map[string]any); settings != nil {
+			if tlsSet, _ := settings["tls"].(map[string]any); tlsSet != nil {
+				if idf, ok := tlsSet["_aspCertId"].(float64); ok {
+					certPEM, keyPEM, err := s.CertificatePEM(ctx, int64(idf))
+					if err != nil {
+						return nil, fmt.Errorf("inbound %v: %w", in["tag"], err)
+					}
+					delete(tlsSet, "_aspCertId")
+					delete(tlsSet, "certificate_path")
+					delete(tlsSet, "key_path")
+					tlsSet["certificate"] = pemLines(certPEM)
+					tlsSet["key"] = pemLines(keyPEM)
+				}
+			}
+		}
 		stream, _ := in["streamSettings"].(map[string]any)
 		tlsSet, _ := stream["tlsSettings"].(map[string]any)
 		list, _ := tlsSet["certificates"].([]any)

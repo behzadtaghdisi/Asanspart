@@ -1,6 +1,7 @@
 package core
 
 import (
+	"bytes"
 	"context"
 	"crypto/ecdsa"
 	"crypto/elliptic"
@@ -12,6 +13,7 @@ import (
 	"encoding/pem"
 	"fmt"
 	"math/big"
+	"os"
 	"strings"
 	"sync"
 	"time"
@@ -147,7 +149,15 @@ func (s *Service) injectOpenVPN(ctx context.Context, config []byte) ([]byte, err
 		if settings == nil {
 			settings = map[string]any{}
 		}
-		settings["pki"] = map[string]string{"ca": p.CACert, "cert": p.ServerCert, "key": p.ServerKey, "tlsCrypt": p.TLSCrypt}
+		pki := map[string]string{"ca": p.CACert, "cert": p.ServerCert, "key": p.ServerKey, "tlsCrypt": p.TLSCrypt}
+		if id := openVPNCertID(in); id > 0 {
+			c, err := s.openVPNServerCert(ctx, id)
+			if err != nil {
+				return nil, fmt.Errorf("inbound %v: %w", in["tag"], err)
+			}
+			pki["ca"], pki["cert"], pki["key"] = c.CA, c.Chain, c.Key
+		}
+		settings["pki"] = pki
 		in["settings"] = settings
 	}
 	return json.Marshal(root)
@@ -165,6 +175,19 @@ func (s *Service) openVPNFile(ctx context.Context, in *xrayconf.Inbound, u *User
 		} `json:"settings"`
 	}
 	json.Unmarshal(in.Raw, &raw) //nolint:errcheck
+	ca, verify := p.CACert, "verify-x509-name asanspart-openvpn name\n"
+	var rawMap map[string]any
+	json.Unmarshal(in.Raw, &rawMap) //nolint:errcheck
+	if id := openVPNCertID(rawMap); id > 0 {
+		c, err := s.openVPNServerCert(ctx, id)
+		if err != nil {
+			return ConfigFile{}, err
+		}
+		ca, verify = c.CA, ""
+		if c.Name != "" {
+			verify = "verify-x509-name " + c.Name + " name\n"
+		}
+	}
 	proto := raw.Settings.Proto
 	if proto == "" {
 		proto = "udp"
@@ -183,8 +206,7 @@ nobind
 persist-key
 persist-tun
 remote-cert-tls server
-verify-x509-name asanspart-openvpn name
-auth SHA256
+%sauth SHA256
 data-ciphers AES-256-GCM:AES-128-GCM:CHACHA20-POLY1305
 auth-user-pass
 auth-nocache
@@ -193,6 +215,104 @@ verb 3
 %s</ca>
 <tls-crypt>
 %s</tls-crypt>
-`, name, proto, h.Address, port, p.CACert, p.TLSCrypt)
+`, name, proto, h.Address, port, verify, ca, p.TLSCrypt)
 	return ConfigFile{Name: fileName(name, 0) + ".ovpn", Kind: "openvpn", Content: content, Username: u.Username, Password: u.TrojanPassword}, nil
+}
+
+// openVPNCertID is the panel certificate an OpenVPN inbound presents instead
+// of the panel's own OpenVPN certificate ("_asp": {"certId": N}), or 0.
+func openVPNCertID(in map[string]any) int64 {
+	hints, _ := in[xrayconf.PanelKey].(map[string]any)
+	id, _ := hints["certId"].(float64)
+	return int64(id)
+}
+
+// ovpnCert is a panel certificate as an OpenVPN server and its users' apps
+// need it.
+type ovpnCert struct {
+	Chain, Key string
+	// CA is what users' apps trust: the root the chain ends in.
+	CA string
+	// Name is the certificate's common name, which apps check.
+	Name string
+}
+
+// systemRoots are the files the operating system keeps trusted roots in.
+var systemRoots = []string{
+	"/etc/ssl/certs/ca-certificates.crt",
+	"/etc/pki/tls/certs/ca-bundle.crt",
+	"/etc/ssl/cert.pem",
+	"/etc/ssl/ca-bundle.pem",
+}
+
+func (s *Service) openVPNServerCert(ctx context.Context, id int64) (ovpnCert, error) {
+	chainPEM, keyPEM, err := s.CertificatePEM(ctx, id)
+	if err != nil {
+		return ovpnCert{}, err
+	}
+	var chain []*x509.Certificate
+	for rest := []byte(chainPEM); ; {
+		var b *pem.Block
+		b, rest = pem.Decode(rest)
+		if b == nil {
+			break
+		}
+		if b.Type != "CERTIFICATE" {
+			continue
+		}
+		if c, err := x509.ParseCertificate(b.Bytes); err == nil {
+			chain = append(chain, c)
+		}
+	}
+	if len(chain) == 0 {
+		return ovpnCert{}, fmt.Errorf("certificate %d has no certificate in it", id)
+	}
+	out := ovpnCert{Chain: chainPEM, Key: keyPEM, Name: chain[0].Subject.CommonName}
+	if strings.ContainsAny(out.Name, " \t\"'") {
+		out.Name = ""
+	}
+	top := chain[len(chain)-1]
+	enc := func(c *x509.Certificate) string {
+		return string(pem.EncodeToMemory(&pem.Block{Type: "CERTIFICATE", Bytes: c.Raw}))
+	}
+	if bytes.Equal(top.RawIssuer, top.RawSubject) {
+		out.CA = enc(top) // self-signed: it is its own root
+		return out, nil
+	}
+	if root := findRoot(top); root != nil {
+		out.CA = enc(root)
+		return out, nil
+	}
+	// No root found on this server: apps get the last certificate of the
+	// chain, which OpenVPN accepts only if it is a root itself.
+	out.CA = enc(top)
+	return out, nil
+}
+
+// findRoot looks for the trusted root that signed c.
+func findRoot(c *x509.Certificate) *x509.Certificate {
+	for _, f := range systemRoots {
+		data, err := os.ReadFile(f)
+		if err != nil {
+			continue
+		}
+		for rest := data; ; {
+			var b *pem.Block
+			b, rest = pem.Decode(rest)
+			if b == nil {
+				break
+			}
+			if b.Type != "CERTIFICATE" {
+				continue
+			}
+			r, err := x509.ParseCertificate(b.Bytes)
+			if err != nil || !bytes.Equal(r.RawSubject, c.RawIssuer) {
+				continue
+			}
+			if c.CheckSignatureFrom(r) == nil {
+				return r
+			}
+		}
+	}
+	return nil
 }

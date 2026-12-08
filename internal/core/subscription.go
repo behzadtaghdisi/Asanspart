@@ -66,15 +66,23 @@ func (s *Service) Subscription(ctx context.Context, token string) (*Subscription
 	if err != nil {
 		return nil, err
 	}
+	set, err := s.SubscriptionSettings(ctx)
+	if err != nil {
+		return nil, err
+	}
+	msg := set.Messages.WithDefaults()
 	switch {
 	case suspended[u.OwnerID]:
-		sub.Blocked = "⛔ سرویس متوقف است — Service paused"
+		sub.Blocked = msg.Paused
 	case u.Status == policy.StatusDisabled:
-		sub.Blocked = "⛔ اشتراک غیرفعال است — Subscription disabled"
+		sub.Blocked = msg.Disabled
 	case u.Status == policy.StatusExpired:
-		sub.Blocked = "⛔ اشتراک تمام شده — Subscription expired"
+		sub.Blocked = msg.Expired
 	case u.Status == policy.StatusLimited:
-		sub.Blocked = "⛔ حجم تمام شده — Traffic used up"
+		sub.Blocked = msg.Limited
+	}
+	if sub.Blocked != "" {
+		sub.Blocked = ExpandTemplate(sub.Blocked, s.TemplateValues(u, ""))
 	}
 	if sub.Blocked != "" {
 		sub.Links = []string{placeholder(sub.Blocked)}
@@ -111,10 +119,6 @@ func (s *Service) Subscription(ctx context.Context, token string) (*Subscription
 	rows.Close()
 
 	client := xrayconf.Client{ID: u.ID, Username: u.Username, UUID: u.VlessUUID, Password: u.TrojanPassword, SSKey: u.SSPassword}
-	set, err := s.SubscriptionSettings(ctx)
-	if err != nil {
-		return nil, err
-	}
 	userVars := s.TemplateValues(u, "")
 	for _, x := range inbounds {
 		hosts, err := s.hostsFor(ctx, x.id, x.in)

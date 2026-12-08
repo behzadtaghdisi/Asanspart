@@ -48,6 +48,47 @@ type SubSettings struct {
 	// ExtraPaths also serve subscriptions, so links of another panel (or an
 	// older path) keep working, such as "/api/sub".
 	ExtraPaths []string `json:"extraPaths"`
+	// Messages are what users see instead of their configs when they cannot
+	// connect (empty ones use the defaults). Placeholders such as
+	// {{USERNAME}} and {{DAYS_LEFT}} work in them.
+	Messages SubMessages `json:"messages"`
+}
+
+// SubMessages are the texts users see in their app (as the name of a config
+// that does not connect) and on their subscription page.
+type SubMessages struct {
+	Disabled    string `json:"disabled"`
+	Expired     string `json:"expired"`
+	Limited     string `json:"limited"`
+	Paused      string `json:"paused"`
+	DeviceLimit string `json:"deviceLimit"`
+	NoDeviceID  string `json:"noDeviceId"`
+}
+
+// DefaultSubMessages are used for messages left empty.
+func DefaultSubMessages() SubMessages {
+	return SubMessages{
+		Disabled:    "⛔ اشتراک غیرفعال است — Subscription disabled",
+		Expired:     "⛔ اشتراک تمام شده — Subscription expired",
+		Limited:     "⛔ حجم تمام شده — Traffic used up",
+		Paused:      "⛔ سرویس متوقف است — Service paused",
+		DeviceLimit: "📵 سقف دستگاه پر است — Device limit reached",
+		NoDeviceID:  "📵 این برنامه شناسه‌ی دستگاه نمی‌فرستد؛ از Happ یا v2RayTun استفاده کن — Use an app that sends a device id",
+	}
+}
+
+// WithDefaults fills the empty messages with the default ones.
+func (m SubMessages) WithDefaults() SubMessages {
+	d := DefaultSubMessages()
+	for _, p := range []struct{ v, def *string }{
+		{&m.Disabled, &d.Disabled}, {&m.Expired, &d.Expired}, {&m.Limited, &d.Limited},
+		{&m.Paused, &d.Paused}, {&m.DeviceLimit, &d.DeviceLimit}, {&m.NoDeviceID, &d.NoDeviceID},
+	} {
+		if strings.TrimSpace(*p.v) == "" {
+			*p.v = *p.def
+		}
+	}
+	return m
 }
 
 // CheckSubPath tells whether p can be a subscription path: "/" or a path
@@ -129,6 +170,14 @@ func (s *Service) SaveSubscriptionSettings(ctx context.Context, a *Actor, in Sub
 	}
 	if len(in.RemarkTemplate) > 200 {
 		return in, errInvalid("remarkTemplate", "too_long", "use at most 200 characters")
+	}
+	for field, v := range map[string]*string{"messages.disabled": &in.Messages.Disabled, "messages.expired": &in.Messages.Expired,
+		"messages.limited": &in.Messages.Limited, "messages.paused": &in.Messages.Paused,
+		"messages.deviceLimit": &in.Messages.DeviceLimit, "messages.noDeviceId": &in.Messages.NoDeviceID} {
+		*v = strings.TrimSpace(strings.ReplaceAll(*v, "\n", " "))
+		if len(*v) > 600 {
+			return in, errInvalid(field, "too_long", "the message is too long")
+		}
 	}
 	if len(in.RemarkPrefix) > 40 {
 		return in, errInvalid("remarkPrefix", "too_long", "use at most 40 characters")

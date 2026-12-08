@@ -100,7 +100,9 @@ curl -s -H "Authorization: Bearer $TOKEN" "$BASE/users?status=active&sort=expire
 | `GET /api/assets` · `PUT /api/assets/{name}` · `DELETE /api/assets/{name}` | فایل‌هایی که به همه‌ی نودها فرستاده می‌شوند (مثل `geoip.dat`). `PUT` بدنه را خام می‌گیرد (حداکثر ۱۲۸ مگابایت). |
 | `POST /api/assets/fetch` | `{name, url}`: پنل فایل را خودش از آدرس دانلود می‌کند |
 | `GET /api/nodes/{id}/setup` | دستور نصب نودی که پنل ساخته: `{setupKey, command, panelIps}` |
-| `POST /api/nodes/{id}/actions/{action}` | `sync`، `restart-xray`، `restart-service`، `openvpn-install`، `openvpn-uninstall` (وضعیت در `cores` نود) |
+| `POST /api/nodes/{id}/actions/{action}` | `sync`، `restart-xray`، `restart-service`، `update` (برنامه‌ی خود پنل به نود فرستاده و نصب می‌شود)، `openvpn-install`، `openvpn-uninstall`، `singbox-install`، `singbox-update`، `singbox-uninstall` (وضعیت در `cores` نود) |
+| `POST /api/nodes/{id}/singbox/upload` | بدنه‌ی خام = فایل `sing-box-…-linux-*.tar.gz` یا خود برنامه؛ برای نودی که به GitHub دسترسی ندارد |
+| `GET /api/cores/versions` | `{panel, xray, latest, singbox}`: نسخه‌ی پنل و Xray آن، آخرین نسخه‌ی منتشرشده و آخرین sing-box (`?check=1` دوباره از GitHub می‌پرسد) |
 | `POST /api/tools/vless-encryption` | `{x25519: {decryption, encryption}, mlkem768: {…}}` از ابزار خود Xray |
 | `POST /api/tools/mldsa65` · `POST /api/tools/ech` | کلید ML-DSA-65 برای REALITY و کلید ECH برای TLS |
 | `GET /api/template-variables` | فهرست متغیرهای قالب |
@@ -115,7 +117,7 @@ curl -s -H "Authorization: Bearer $TOKEN" "$BASE/users?status=active&sort=expire
 | `GET/PUT /api/settings/listeners` | `{subListen: ":2096", subBaseUrl}` (فقط مالک)؛ با ری‌استارت اعمال می‌شود |
 | `GET/PUT /api/settings/tls` | `{panelCertId, subCertId}`؛ پاسخ PUT در `restartNeeded` می‌گوید ری‌استارت لازم است یا نه |
 | `POST /api/system/restart` | فقط مالک: پنل خارج می‌شود و systemd دوباره اجرایش می‌کند |
-| `GET/PUT /api/settings/subscription` | `{title, updateHours, announce, announceAsConfig, supportUrl, webPageUrl, page, pageNote, pageLang, remarkPrefix}` |
+| `GET/PUT /api/settings/subscription` | `{title, updateHours, announce, announceAsConfig, supportUrl, webPageUrl, page, pageNote, pageLang, remarkPrefix, messages}`؛ `messages`: `{disabled, expired, limited, paused, deviceLimit, noDeviceId}` متن‌هایی که کاربر به‌جای کانفیگ‌ها می‌بیند (خالی = پیش‌فرض؛ متغیرهای قالب کار می‌کنند) |
 
 پنل هر ۱۰ ثانیه با هر نود همگام می‌شود: ترافیک را می‌گیرد، محدودیت‌ها را می‌فرستد و کاربرهای مجاز را اعمال می‌کند. حجم، انقضا، سرعت و IP را خود نود لحظه‌ای اعمال می‌کند.
 
@@ -161,6 +163,7 @@ curl -s -H "Authorization: Bearer $TOKEN" "$BASE/users?status=active&sort=expire
 | `GET /api/migrate/remnawave/script` | اسکریپت `remnawave-export.sh` برای اجرا روی سرور Remnawave |
 | `POST /api/migrate/remnawave?existing=skip\|update&setPath=1&dryRun=1&ownerId=&groupId=` | بدنه = فایل `remnawave-export.json` ← `{created, updated, skipped, groups, devices, subPath, problems}` |
 | `GET /api/migrate/remnawave/out` | فایل SQL برای برگرداندن همه‌ی کاربرها به Remnawave |
+| `POST /api/system/update/upload?target=both` | بدنه‌ی خام = فایل برنامه (`asanspart-linux-amd64`)؛ برای سرور پنلی که به GitHub دسترسی ندارد |
 | `GET /api/system/update` · `POST /api/system/update` | نسخه‌ی فعلی و آخرین نسخه؛ `{target: "panel"\|"both", version}` به‌روزرسانی را درخواست می‌کند (با سرویس `asanspart-update.path` که نصب‌کننده می‌سازد) |
 | `POST /api/nodes/{id}/actions/update` | به‌روزرسانی نود |
 
@@ -180,3 +183,13 @@ curl -s -H "Authorization: Bearer $TOKEN" "$BASE/users?status=active&sort=expire
 - اگر لینک در مرورگر باز شود (`Accept: text/html`)، به‌جای متن base64 یک صفحه نشان داده می‌شود: مصرف، انقضا، QR، دکمه‌ی افزودن به Happ، Hiddify، v2rayNG، Streisand و Shadowrocket، و همه‌ی کانفیگ‌ها.
 - `subPathAliases` در کانفیگ پنل چند مسیر را هم‌زمان فعال می‌کند (مثلاً `"/api/sub"` برای لینک‌های Remnawave).
 - توکن ناشناخته جواب 404 می‌دهد. `POST /api/users/{id}/revoke` توکن و رمزها را عوض می‌کند.
+
+## اینباندهای sing-box
+
+```json
+{"tag": "hy2", "protocol": "singbox", "port": 8443,
+ "settings": {"type": "hysteria2", "tls": {"enabled": true, "_aspCertId": 3, "server_name": "hy.example.com"},
+              "obfs": {"type": "salamander", "password": "..."}}}
+```
+
+`settings` همان تنظیمات اینباند در sing-box است (`type` یکی از `hysteria2`، `tuic`، `anytls`، `naive`)؛ کاربرها را پنل اضافه می‌کند. `tls._aspCertId` گواهی صفحه‌ی گواهی‌هاست. WireGuard روی sing-box: اینباند WireGuard با `"_asp": {"engine": "singbox"}`. OpenVPN: `"_asp": {"certId": N}` (گواهی سرور) و `"_asp": {"direct": true}` (بدون مسیریابی).

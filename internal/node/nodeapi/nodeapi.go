@@ -15,6 +15,7 @@ import (
 	"github.com/behzadtaghdisi/asanspart/internal/node/engine"
 	"github.com/behzadtaghdisi/asanspart/internal/node/ovpn"
 	"github.com/behzadtaghdisi/asanspart/internal/node/psiphon"
+	"github.com/behzadtaghdisi/asanspart/internal/node/singbox"
 )
 
 // DefaultPort is the port a node's API listens on.
@@ -123,8 +124,9 @@ type Status struct {
 // Cores is the state of a node's VPN cores. WireGuard is built into the
 // node; OpenVPN is installed on the server only when asked.
 type Cores struct {
-	WireGuard WireGuardCore `json:"wireguard"`
-	OpenVPN   ovpn.Status   `json:"openvpn"`
+	WireGuard WireGuardCore  `json:"wireguard"`
+	OpenVPN   ovpn.Status    `json:"openvpn"`
+	SingBox   singbox.Status `json:"singbox"`
 }
 
 // WireGuardCore is the state of the node's built-in WireGuard.

@@ -160,6 +160,34 @@ export default function Backup() {
               >
                 {t('به‌روزرسانی پنل', 'Update the panel')}
               </Button>
+              <FileButton
+                onChange={(f) =>
+                  f &&
+                  modals.openConfirmModal({
+                    title: t('به‌روزرسانی با فایل', 'Update from a file'),
+                    children: (
+                      <Text size="sm">
+                        {t(
+                          `«${f.name}» روی این سرور نصب و پنل ری‌استارت می‌شود. برای سروری که به GitHub دسترسی ندارد: فایل asanspart-linux-amd64 را از صفحه‌ی Releases بگیر.`,
+                          `"${f.name}" is installed on this server and the panel restarts. For a server that cannot reach GitHub: get asanspart-linux-amd64 from the Releases page.`,
+                        )}
+                      </Text>
+                    ),
+                    onConfirm: () =>
+                      run('upload-update', async () => {
+                        await upload('/system/update/upload?target=both', f);
+                        notifyOk(t('فایل رسید؛ پنل چند ثانیه دیگر ری‌استارت می‌شود', 'Received; the panel restarts in a few seconds'));
+                        upd.refetch();
+                      }),
+                  })
+                }
+              >
+                {(props) => (
+                  <Button {...props} variant="default" leftSection={<IconUpload size={16} />} disabled={!upd.data?.available || upd.data?.pending} loading={busy === 'upload-update'}>
+                    {t('آپلود فایل برنامه', 'Upload the program')}
+                  </Button>
+                )}
+              </FileButton>
               <Button
                 variant="light"
                 disabled={!nodes.data?.length}

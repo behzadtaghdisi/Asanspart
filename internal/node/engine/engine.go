@@ -38,6 +38,7 @@ import (
 
 	"github.com/behzadtaghdisi/asanspart/internal/node/guard"
 	"github.com/behzadtaghdisi/asanspart/internal/node/ovpn"
+	"github.com/behzadtaghdisi/asanspart/internal/node/singbox"
 	"github.com/behzadtaghdisi/asanspart/internal/node/wgserver"
 	"github.com/behzadtaghdisi/asanspart/internal/xrayconf"
 )
@@ -77,16 +78,33 @@ type Engine struct {
 	vpn *ovpn.Manager
 	// weights are the traffic multipliers of the managed inbounds, by tag.
 	weights map[string]float64
+	// ovpnRoutes send OpenVPN users' traffic into Xray (see ovpnroute.go).
+	ovpnRoutes []ovpnRoute
+
+	// sb runs the inbounds that need sing-box (see singbox.go); useSB is
+	// whether it is installed, as of the last Apply.
+	sb            *singbox.Manager
+	useSB         bool
+	sbPorts       map[string]int
+	sbUsers       map[string]map[string]singbox.User
+	sbApplied     map[string]map[string]string
+	sbAppliedBase string
+	sbErr         string
 }
 
 type running struct {
 	in      xrayconf.Inbound
 	clients map[string]string // email -> client JSON
+	// sb is the inbound as configured, when sing-box serves it and in is
+	// its bridge; bridge is the bridge's port.
+	sb     *xrayconf.Inbound
+	bridge int
 }
 
 // New returns an engine that runs nothing yet.
 func New() *Engine {
-	return &Engine{inbounds: map[string]*running{}, pending: map[int64]Traffic{}, wg: map[string]*wgserver.Server{}}
+	return &Engine{inbounds: map[string]*running{}, pending: map[int64]Traffic{}, wg: map[string]*wgserver.Server{},
+		sbPorts: map[string]int{}}
 }
 
 // SetGuard puts g in front of Xray from the next start on: it enforces
@@ -125,8 +143,13 @@ func (e *Engine) Apply(ctx context.Context, st State) (Result, error) {
 	if err != nil {
 		return Result{}, err
 	}
+	e.mu.Lock()
+	sbm := e.sb
+	e.mu.Unlock()
+	useSB := sbm != nil && sbm.Ready()
 	desired := map[string]map[string]string{}
 	weights := map[string]float64{}
+	sbUsers := map[string]map[string]singbox.User{}
 	for i := range inbounds {
 		in := &inbounds[i]
 		if !in.Managed() {
@@ -134,13 +157,29 @@ func (e *Engine) Apply(ctx context.Context, st State) (Result, error) {
 		}
 		weights[in.Tag] = in.TrafficMultiplier()
 		m := map[string]string{}
-		for _, c := range st.Clients[in.Tag] {
-			m[xrayconf.Email(c.ID)] = string(xrayconf.ClientJSON(in, c))
+		if useSB && in.WantsSingBox() {
+			// Users reach Xray through the bridge, as VLESS users.
+			bridge := bridgeInbound(in.Tag, 0)
+			users := map[string]singbox.User{}
+			for _, c := range st.Clients[in.Tag] {
+				email := xrayconf.Email(c.ID)
+				m[email] = string(xrayconf.ClientJSON(&bridge, c))
+				users[email] = sbUserOf(in, c)
+			}
+			sbUsers[in.Tag] = users
+		} else {
+			for _, c := range st.Clients[in.Tag] {
+				m[xrayconf.Email(c.ID)] = string(xrayconf.ClientJSON(in, c))
+			}
 		}
 		desired[in.Tag] = m
 	}
-	sum := sha256.Sum256(base)
-	hash := hex.EncodeToString(sum[:])
+	// Whether sing-box is there decides how the inbounds run, so it is part
+	// of what makes a restart.
+	h := sha256.New()
+	h.Write(base)
+	fmt.Fprintf(h, "|singbox=%v", useSB)
+	hash := hex.EncodeToString(h.Sum(nil))
 
 	e.mu.Lock()
 	defer e.mu.Unlock()
@@ -148,14 +187,18 @@ func (e *Engine) Apply(ctx context.Context, st State) (Result, error) {
 	if e.guard != nil {
 		e.guard.SetWeights(weights)
 	}
+	e.useSB, e.sbUsers = useSB, sbUsers
 	if e.inst == nil || hash != e.baseHash {
 		if err := e.restart(base, inbounds, desired); err != nil {
 			return Result{}, err
 		}
 		e.baseHash = hash
+		e.syncSingBox()
 		return Result{Restarted: true}, nil
 	}
-	return e.syncUsers(ctx, desired)
+	res, err := e.syncUsers(ctx, desired)
+	e.syncSingBox()
+	return res, err
 }
 
 // prepare reads the config and turns on the per-user statistics the node
@@ -203,10 +246,38 @@ func (e *Engine) restart(base []byte, inbounds []xrayconf.Inbound, desired map[s
 	}
 	run := map[string]*running{}
 	var wg []*running
+	var routes []ovpnRoute
+	e.sbErr = ""
 	drop := map[int]bool{}
 	for i := range inbounds {
 		in := inbounds[i]
 		if !in.Managed() {
+			continue
+		}
+		if e.useSB && in.WantsSingBox() {
+			// sing-box serves it; Xray gets its users on a local bridge.
+			port, err := e.bridgePort(in.Tag)
+			if err != nil {
+				return err
+			}
+			bridge := bridgeInbound(in.Tag, port)
+			clients := make([]json.RawMessage, 0, len(desired[in.Tag]))
+			for _, c := range sortedValues(desired[in.Tag]) {
+				clients = append(clients, json.RawMessage(c))
+			}
+			withClients, err := xrayconf.WithClients(&bridge, clients)
+			if err != nil {
+				return err
+			}
+			raws[i] = withClients
+			orig := in
+			run[in.Tag] = &running{in: bridge, clients: desired[in.Tag], sb: &orig, bridge: port}
+			continue
+		}
+		if in.Protocol == xrayconf.SingBox {
+			// It needs sing-box, which this node does not have (yet).
+			drop[i] = true
+			e.sbErr = "sing-box is not installed on this node, so " + in.Tag + " does not run; install it under Nodes → Cores"
 			continue
 		}
 		if in.Protocol == xrayconf.WireGuard {
@@ -217,8 +288,16 @@ func (e *Engine) restart(base []byte, inbounds []xrayconf.Inbound, desired map[s
 			continue
 		}
 		if in.Protocol == xrayconf.OpenVPN {
-			// OpenVPN runs as its own program.
-			run[in.Tag], drop[i] = &running{in: in, clients: desired[in.Tag]}, true
+			// OpenVPN runs as its own program; its users' traffic comes
+			// back into Xray through a TUN inbound of the same tag, so
+			// routing (Psiphon, WARP, balancers) applies to it too.
+			run[in.Tag] = &running{in: in, clients: desired[in.Tag]}
+			if rt, ok := ovpnThroughXray(&in); ok {
+				raws[i] = ovpnTunInbound(in.Tag, rt)
+				routes = append(routes, rt)
+			} else {
+				drop[i] = true
+			}
 			continue
 		}
 		clients := make([]json.RawMessage, 0, len(desired[in.Tag]))
@@ -272,6 +351,8 @@ func (e *Engine) restart(base []byte, inbounds []xrayconf.Inbound, desired map[s
 	}
 	e.inst, e.full, e.inbounds = inst, full, run
 	e.setDispatcher()
+	e.ovpnRoutes = routes
+	routeOpenVPN(routes)
 	e.syncOpenVPN()
 	return e.startWireGuard(wg)
 }
@@ -288,6 +369,8 @@ func (e *Engine) startFrom(full []byte) {
 	}
 	if inst.Start() == nil {
 		e.inst = inst
+		e.setDispatcher()
+		routeOpenVPN(e.ovpnRoutes)
 	}
 }
 
@@ -569,6 +652,11 @@ func (e *Engine) Online() map[int64][]string {
 				if ips := om.List(); len(ips) > 0 {
 					if id, ok := xrayconf.ParseEmail(email); ok {
 						for _, ip := range ips {
+							// Users of sing-box inbounds arrive from the
+							// node itself.
+							if ip == "127.0.0.1" || ip == "::1" {
+								continue
+							}
 							if !slices.Contains(out[id], ip) {
 								out[id] = append(out[id], ip)
 							}
@@ -606,6 +694,14 @@ func (e *Engine) Close() error {
 	}
 	if e.vpn != nil {
 		e.vpn.Close()
+	}
+	if len(e.ovpnRoutes) > 0 {
+		routeOpenVPN(nil) // the routing rules point at interfaces that are gone
+		e.ovpnRoutes = nil
+	}
+	if e.sb != nil {
+		e.sb.Sync(nil, nil) //nolint:errcheck
+		e.sbApplied, e.sbAppliedBase = nil, ""
 	}
 	return err
 }

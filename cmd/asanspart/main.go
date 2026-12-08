@@ -10,6 +10,7 @@ import (
 	"os"
 	"strings"
 
+	asanspart "github.com/behzadtaghdisi/asanspart"
 	"github.com/behzadtaghdisi/asanspart/internal/buildinfo"
 	"github.com/behzadtaghdisi/asanspart/internal/outbound"
 )
@@ -18,6 +19,7 @@ const usage = `Usage: asanspart <command> [arguments]
 
 Commands:
   version                      print the version
+  installer                    print the installer (install.sh) of this version
 
   panel init [-config path] [-database-url url] [-listen addr] [-force]
              [-acme-domain d] [-acme-email e] [-self-signed host]
@@ -78,6 +80,9 @@ func run(args []string, stdin io.Reader, stdout io.Writer) error {
 	case "help", "-h", "--help":
 		fmt.Fprint(stdout, usage)
 		return nil
+	case "installer":
+		_, err := io.WriteString(stdout, asanspart.Installer)
+		return err
 	case "outbound":
 		if sub != "parse" {
 			return errors.New("usage: asanspart outbound parse [-o format] [input]")

@@ -85,7 +85,8 @@ func (c *Client) do(ctx context.Context, method, path string, body, out any) err
 		return err
 	}
 	defer res.Body.Close()
-	if res.StatusCode != http.StatusOK {
+	// Installing a core answers 202 Accepted: it goes on in the background.
+	if res.StatusCode < 200 || res.StatusCode > 299 {
 		var e nodeapi.Error
 		json.NewDecoder(io.LimitReader(res.Body, 64<<10)).Decode(&e) //nolint:errcheck
 		if e.Error == "" {
@@ -182,6 +183,53 @@ func (c *Client) PutAsset(ctx context.Context, name string, content []byte, sha2
 func (c *Client) DeleteAsset(ctx context.Context, name string) error {
 	var out map[string]string
 	return c.do(ctx, http.MethodDelete, "/v1/assets/"+url.PathEscape(name), nil, &out)
+}
+
+// SingBox installs ("install", downloading version, "" for the newest) or
+// removes ("uninstall") sing-box on the node, in the background.
+func (c *Client) SingBox(ctx context.Context, action, version string) error {
+	var out map[string]any
+	return c.do(ctx, http.MethodPost, "/v1/cores/singbox/"+action, map[string]string{"version": version}, &out)
+}
+
+// UploadSingBox installs sing-box on the node from a release archive or the
+// program, for nodes that cannot reach GitHub.
+func (c *Client) UploadSingBox(ctx context.Context, archive []byte) error {
+	return c.putRaw(ctx, http.MethodPost, "/v1/cores/singbox/upload", archive, "")
+}
+
+// PutProgram sends the node a new version of the program, which the node's
+// updater installs (the node restarts on its own).
+func (c *Client) PutProgram(ctx context.Context, program []byte, sha256Hex string) error {
+	return c.putRaw(ctx, http.MethodPut, "/v1/program", program, sha256Hex)
+}
+
+// putRaw sends a large body, with no time limit but ctx's.
+func (c *Client) putRaw(ctx context.Context, method, path string, body []byte, sha256Hex string) error {
+	req, err := http.NewRequestWithContext(ctx, method, c.base+path, bytes.NewReader(body))
+	if err != nil {
+		return err
+	}
+	req.Header.Set("Authorization", "Bearer "+c.secret)
+	req.Header.Set("Content-Type", "application/octet-stream")
+	if sha256Hex != "" {
+		req.Header.Set("X-Content-Sha256", sha256Hex)
+	}
+	hc := &http.Client{Transport: c.http.Transport}
+	res, err := hc.Do(req)
+	if err != nil {
+		return err
+	}
+	defer res.Body.Close()
+	if res.StatusCode != http.StatusOK && res.StatusCode != http.StatusAccepted {
+		var e nodeapi.Error
+		json.NewDecoder(io.LimitReader(res.Body, 64<<10)).Decode(&e) //nolint:errcheck
+		if e.Error == "" {
+			e.Error = res.Status
+		}
+		return fmt.Errorf("node: %s", e.Error)
+	}
+	return nil
 }
 
 // Close releases idle connections.

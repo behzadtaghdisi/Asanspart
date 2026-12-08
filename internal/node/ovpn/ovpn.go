@@ -155,6 +155,10 @@ func (m *Manager) Install() error {
 		}
 		// The node runs its own servers; the package's service stays off.
 		m.Run(ctx, "systemctl", "disable", "--now", "openvpn") //nolint:errcheck
+		// Removing the node with its data removes this OpenVPN too.
+		if os.MkdirAll(filepath.Join(m.dir, "openvpn"), 0o700) == nil {
+			os.WriteFile(filepath.Join(m.dir, "openvpn", ".installed-by-asanspart"), nil, 0o600) //nolint:errcheck
+		}
 		if binary() == "" {
 			return errors.New("openvpn was installed but is not on the PATH")
 		}
@@ -429,8 +433,17 @@ func (m *Manager) nat(subnet netip.Prefix, on bool) {
 		os.WriteFile("/proc/sys/net/ipv4/ip_forward", []byte("1"), 0o644) //nolint:errcheck
 	}
 	src := subnet.Masked().String()
+	// Earlier versions masqueraded everything, also what goes into the
+	// node's Xray (TUN interfaces aspv…), whose answers then could not
+	// find their way back; that rule is replaced.
+	legacy := []string{"-t", "nat", "-D", "POSTROUTING", "-s", src, "!", "-d", src, "-j", "MASQUERADE"}
+	for i := 0; i < 4; i++ {
+		if _, err := m.Run(ctx, "iptables", legacy...); err != nil {
+			break
+		}
+	}
 	rules := [][]string{
-		{"-t", "nat", "POSTROUTING", "-s", src, "!", "-d", src, "-j", "MASQUERADE"},
+		{"-t", "nat", "POSTROUTING", "-s", src, "!", "-d", src, "!", "-o", "aspv+", "-j", "MASQUERADE"},
 		{"-t", "filter", "FORWARD", "-s", src, "-j", "ACCEPT"},
 		{"-t", "filter", "FORWARD", "-d", src, "-m", "conntrack", "--ctstate", "RELATED,ESTABLISHED", "-j", "ACCEPT"},
 	}

@@ -143,7 +143,11 @@ func Start(cfg Config, disp func() Dispatcher, log *slog.Logger) (*Server, error
 			tunDev.Close()
 			return nil, fmt.Errorf("WireGuard obfuscation: %w", err)
 		}
-		bind = WrapBind(bind, cfg.Obfs)
+		raw, _ := hex.DecodeString(priv)
+		if bind, err = WrapBind(bind, cfg.Obfs, raw); err != nil {
+			tunDev.Close()
+			return nil, fmt.Errorf("WireGuard obfuscation: %w", err)
+		}
 	}
 	s.dev = device.NewDevice(tunDev, bind, logger)
 	if err := s.dev.IpcSet(fmt.Sprintf("private_key=%s\nlisten_port=%d\n", priv, cfg.Port)); err != nil {

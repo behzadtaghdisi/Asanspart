@@ -1,0 +1,67 @@
+name: Xray update
+
+# Once a week (or when started by hand) this looks for a new Xray-core
+# release. If there is one it moves go.mod to it, runs every test and opens a
+# pull request. Merging it and pushing a tag (such as v0.8.1) makes a release
+# with the new Xray; the panel's update then brings it to the panel, and
+# "Update the node" to the nodes.
+on:
+  schedule:
+    - cron: "17 3 * * 1"
+  workflow_dispatch:
+
+permissions:
+  contents: write
+  pull-requests: write
+
+jobs:
+  bump:
+    runs-on: ubuntu-latest
+    services:
+      postgres:
+        image: postgres:16
+        env:
+          POSTGRES_USER: asanspart
+          POSTGRES_PASSWORD: asanspart
+          POSTGRES_DB: asanspart
+        ports:
+          - 5432:5432
+        options: >-
+          --health-cmd "pg_isready -U asanspart"
+          --health-interval 5s
+          --health-timeout 5s
+          --health-retries 10
+    env:
+      ASANSPART_TEST_DATABASE_URL: postgres://asanspart:asanspart@localhost:5432/asanspart?sslmode=disable
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-go@v5
+        with:
+          go-version-file: go.mod
+      - name: Newest Xray
+        id: bump
+        run: |
+          before=$(go list -m -f '{{.Version}}' github.com/xtls/xray-core)
+          go get github.com/xtls/xray-core@latest
+          go mod tidy
+          after=$(go list -m -f '{{.Version}}' github.com/xtls/xray-core)
+          echo "before=$before" >> "$GITHUB_OUTPUT"
+          echo "after=$after" >> "$GITHUB_OUTPUT"
+          if [ "$before" = "$after" ]; then echo "Xray is up to date ($after)"; fi
+      - name: Test
+        if: steps.bump.outputs.before != steps.bump.outputs.after
+        run: make check
+      - name: Pull request
+        if: steps.bump.outputs.before != steps.bump.outputs.after
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          branch="xray-${{ steps.bump.outputs.after }}"
+          git config user.name "github-actions[bot]"
+          git config user.email "41898282+github-actions[bot]@users.noreply.github.com"
+          git checkout -b "$branch"
+          git commit -am "Update Xray to ${{ steps.bump.outputs.after }}"
+          git push -f origin "$branch"
+          gh pr create --title "Update Xray to ${{ steps.bump.outputs.after }}" \
+            --body "Xray-core ${{ steps.bump.outputs.before }} → ${{ steps.bump.outputs.after }}. Tests passed. After merging, push a tag to release it." \
+            --head "$branch" || echo "a pull request for $branch already exists"

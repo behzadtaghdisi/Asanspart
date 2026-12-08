@@ -124,6 +124,35 @@ export default function SubSettings() {
                 />
 
                 <Text fw={800} mt="md">
+                  {t('پیام‌ها به کاربر', 'Messages to users')}
+                </Text>
+                <Text size="xs" c="dimmed" mt={-8}>
+                  {t(
+                    'وقتی کاربر نمی‌تواند وصل شود، این متن به‌جای کانفیگ‌ها در برنامه و صفحه‌ی اشتراک می‌آید. خالی = متن پیش‌فرض. متغیرهایی مثل {{USERNAME}} و {{EXPIRE_DATE}} کار می‌کنند.',
+                    'When a user cannot connect, this text shows instead of the configs in apps and on the subscription page. Empty = the default. Placeholders such as {{USERNAME}} and {{EXPIRE_DATE}} work.',
+                  )}
+                </Text>
+                {(
+                  [
+                    ['limited', t('حجم تمام شده', 'Traffic used up'), '⛔ حجم تمام شده — Traffic used up'],
+                    ['expired', t('زمان تمام شده', 'Expired'), '⛔ اشتراک تمام شده — Subscription expired'],
+                    ['disabled', t('غیرفعال شده', 'Disabled'), '⛔ اشتراک غیرفعال است — Subscription disabled'],
+                    ['paused', t('سرویس نماینده متوقف است', 'Reseller service paused'), '⛔ سرویس متوقف است — Service paused'],
+                    ['deviceLimit', t('سقف دستگاه پر است', 'Device limit reached'), '📵 سقف دستگاه پر است — Device limit reached'],
+                    ['noDeviceId', t('برنامه شناسه‌ی دستگاه نمی‌فرستد', 'App sends no device id'), '📵 از Happ یا v2RayTun استفاده کن — Use an app that sends a device id'],
+                  ] as const
+                ).map(([key, label, ph]) => (
+                  <VarInput
+                    key={key}
+                    label={label}
+                    placeholder={ph}
+                    value={v.messages?.[key] ?? ''}
+                    onChange={(x) => set('messages', { ...(v.messages ?? {}), [key]: x })}
+                    error={fe(`messages.${key}`)}
+                  />
+                ))}
+
+                <Text fw={800} mt="md">
                   {t('صفحه‌ی اشتراک در مرورگر', 'Subscription page in a browser')}
                 </Text>
                 <Switch

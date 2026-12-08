@@ -53,7 +53,7 @@ func (in *Inbound) Managed() bool { return Managed(in.Protocol) }
 // Managed reports whether the panel puts users on inbounds of a protocol.
 func Managed(protocol string) bool {
 	switch protocol {
-	case VLESS, VMess, Trojan, Shadowsocks, Hysteria, WireGuard, OpenVPN:
+	case VLESS, VMess, Trojan, Shadowsocks, Hysteria, WireGuard, OpenVPN, SingBox:
 		return true
 	}
 	return false
@@ -249,6 +249,12 @@ func parseInbound(raw object) (Inbound, error) {
 		in.Raw, _ = json.Marshal(raw)
 		return in, nil
 	}
+	if in.Protocol == SingBox {
+		if err := parseSingBox(&in, raw, settings); err != nil {
+			return in, err
+		}
+		return in, nil
+	}
 	if in.Protocol == WireGuard {
 		delete(settings, "peers")
 		var key string
@@ -391,6 +397,8 @@ func ClientJSON(in *Inbound, c Client) json.RawMessage {
 		m["auth"] = c.Password
 	case OpenVPN:
 		return mustJSON(map[string]any{"username": c.Username, "password": c.Password})
+	case SingBox:
+		return singBoxUser(in.SingBoxType(), c)
 	case WireGuard:
 		// Xray's WireGuard peers take no email; the node maps the tunnel
 		// address back to the user.
@@ -426,6 +434,11 @@ func WithClients(in *Inbound, clients []json.RawMessage) (json.RawMessage, error
 		raw["settings"], _ = json.Marshal(settings)
 		return json.Marshal(raw)
 	}
+	if in.Protocol == SingBox {
+		settings["users"], _ = json.Marshal(clients)
+		raw["settings"], _ = json.Marshal(settings)
+		return json.Marshal(raw)
+	}
 	settings["clients"], _ = json.Marshal(clients)
 	raw["settings"], _ = json.Marshal(settings)
 	return json.Marshal(raw)
@@ -456,6 +469,9 @@ func checkPanelHints(in *Inbound, raw object) error {
 		if o := tmp.WGObfs(); o != nil {
 			if err := o.check(); err != nil {
 				return fmt.Errorf("inbound %s: obfuscation: %v", in.Tag, err)
+			}
+			if tmp.WantsSingBox() {
+				return fmt.Errorf("inbound %s: AmneziaWG obfuscation runs only on the built-in WireGuard, not on sing-box", in.Tag)
 			}
 		}
 	}

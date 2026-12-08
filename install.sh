@@ -32,6 +32,18 @@ warn() { printf '%s!%s %s\n' "$Y" "$N" "$*" >&2; }
 die()  { printf '%sخطا / error:%s %s\n' "$R" "$N" "$*" >&2; exit 1; }
 trap 'die "the installer stopped at line $LINENO (command: $BASH_COMMAND)"' ERR
 
+# Temporary folders are removed when the script ends, however it ends. An
+# update the panel asked for records its failure for the panel to show.
+CLEANUP=()
+on_exit() {
+  local rc=$?
+  trap - ERR
+  if ((${#CLEANUP[@]})); then rm -rf "${CLEANUP[@]}"; fi
+  if [[ ${FROM_REQUEST:-0} -eq 1 && $rc -ne 0 ]]; then update_result failed; fi
+  exit "$rc"
+}
+trap on_exit EXIT
+
 usage() {
   cat <<'EOF'
 Asanspart installer
@@ -185,8 +197,7 @@ install_binary() {
   [[ "$(uname -s)" == Linux ]] || die "only Linux is supported"
 
   local tmp; tmp="$(mktemp -d)"
-  # shellcheck disable=SC2064
-  trap "rm -rf '$tmp'; trap - EXIT" EXIT
+  CLEANUP+=("$tmp")
   local file="$tmp/asanspart"
 
   if [[ -n "$BINARY" ]]; then
@@ -217,7 +228,8 @@ install_binary() {
     fi
   fi
   chmod 0755 "$file"
-  "$file" version >/dev/null 2>&1 || die "the downloaded file does not run on this server"
+  local ver; ver="$("$file" version 2>/dev/null || true)"
+  [[ "$ver" == asanspart\ * ]] || die "the file is not the Asanspart program for this server ($(uname -m)); use asanspart-linux-$arch"
   install -m 0755 "$file" "$BIN.new"
   mv -f "$BIN.new" "$BIN"
   ok "installed $BIN ($("$BIN" version 2>/dev/null | head -1))"
@@ -231,7 +243,13 @@ install_binary() {
 install_tools() {
   mkdir -p "$LIB_DIR"
   local self="${BASH_SOURCE[0]:-$0}"
-  if [[ -f "$self" && -r "$self" && "$self" != /dev/* && "$self" != /proc/* ]]; then
+  # The program carries the installer of its own version, so the copy kept
+  # here is always the one that goes with it (and needs no download).
+  if "$BIN" installer >"$LIB_DIR/install.sh.new" 2>/dev/null && head -1 "$LIB_DIR/install.sh.new" | grep -q '^#!/usr/bin/env bash'; then
+    install -m 0755 "$LIB_DIR/install.sh.new" "$LIB_DIR/install.sh"
+    rm -f "$LIB_DIR/install.sh.new"
+  elif [[ -f "$self" && -r "$self" && "$self" != /dev/* && "$self" != /proc/* ]]; then
+    rm -f "$LIB_DIR/install.sh.new"
     [[ "$(readlink -f "$self")" == "$LIB_DIR/install.sh" ]] || install -m 0755 "$self" "$LIB_DIR/install.sh"
   else
     if fetch "https://raw.githubusercontent.com/$REPO/main/install.sh" "$LIB_DIR/install.sh.new" 2>/dev/null; then
@@ -272,7 +290,12 @@ read_request() {
   read -r what ver <"$f" || true
   rm -f "$f"
   [[ "$what" =~ ^(panel|node|both)$ ]] || die "bad update request: $what"
-  if [[ -n "$ver" && "$ver" != latest ]]; then
+  if [[ "$ver" == file ]]; then
+    # The panel (or, on a node, the panel through the node) left the
+    # program here, for servers that cannot download it.
+    [[ -s "$UPDATE_DIR/asanspart.new" ]] || die "the update file is missing"
+    BINARY="$UPDATE_DIR/asanspart.new"
+  elif [[ -n "$ver" && "$ver" != latest ]]; then
     [[ "$ver" =~ ^v[0-9]+(\.[0-9]+){1,2}(-[A-Za-z0-9.]+)?$ ]] || die "bad version: $ver"
     VERSION="$ver"
   fi
@@ -637,7 +660,6 @@ do_update() {
   if [[ $FROM_REQUEST -eq 1 ]]; then
     read_request
     exec > >(tee "$UPDATE_DIR/last.log") 2>&1
-    trap 'update_result failed; die "the update stopped at line $LINENO (command: $BASH_COMMAND)"' ERR
   fi
   case "${TARGET:-both}" in
     panel|node|both|all) ;;
@@ -650,10 +672,11 @@ do_update() {
       [[ -f "$UNIT_DIR/$s.service" ]] && { systemctl restart "$s"; ok "restarted $s"; }
     done
   fi
-  [[ "${TARGET:-both}" != panel && -d "$NODE_DATA" ]] && fetch_geo
+  if [[ "${TARGET:-both}" != panel && -d "$NODE_DATA" ]]; then fetch_geo; fi
+  if [[ "$BINARY" == "$UPDATE_DIR/asanspart.new" ]]; then rm -f "$BINARY"; fi
   local v; v="$("$BIN" version 2>/dev/null | awk '{print $2}')"
   ok "updated to $v"
-  [[ $FROM_REQUEST -eq 1 ]] && update_result ok "$v"
+  if [[ $FROM_REQUEST -eq 1 ]]; then update_result ok "$v"; fi
   return 0
 }
 
@@ -744,6 +767,38 @@ remove_service() { # remove_service NAME
   fi
 }
 
+# close_firewall takes back a port open_firewall opened (best effort).
+close_firewall() { # close_firewall PORT
+  have ufw && ufw status 2>/dev/null | grep -q "Status: active" || return 0
+  local n
+  # Rules "PORT/tcp" and "PORT/tcp from IP", numbered from the bottom up so
+  # the numbers stay right while deleting.
+  for n in $(ufw status numbered 2>/dev/null | awk -v p="$1/tcp" '$0 ~ "] "p" " {gsub(/[][]/,"",$1); print $1}' | sort -rn); do
+    yes | ufw delete "$n" >/dev/null 2>&1 || true
+  done
+  return 0
+}
+
+# panel_port reads a port of the panel's configuration ("listen": ":2053").
+panel_port() { # panel_port KEY
+  [[ -f "$PANEL_CONF" ]] || return 0
+  grep -o "\"$1\" *: *\"[^\"]*\"" "$PANEL_CONF" 2>/dev/null | grep -o '[0-9]*"$' | tr -d '"' || true
+}
+
+# drop_database deletes the panel's PostgreSQL database and role, when they
+# are on this server.
+drop_database() {
+  have psql || return 0
+  if ! su postgres -c "psql -tAc \"SELECT 1 FROM pg_database WHERE datname='asanspart'\"" 2>/dev/null | grep -q 1; then
+    return 0
+  fi
+  su postgres -c "psql -qc 'DROP DATABASE IF EXISTS asanspart WITH (FORCE)'" >/dev/null 2>&1 ||
+    su postgres -c "psql -qc 'DROP DATABASE IF EXISTS asanspart'" >/dev/null 2>&1 ||
+    { warn "could not delete the database 'asanspart'"; return 0; }
+  su postgres -c "psql -qc 'DROP ROLE IF EXISTS asanspart'" >/dev/null 2>&1 || true
+  ok "deleted the database 'asanspart'"
+}
+
 do_uninstall() {
   local what="${TARGET:-}"
   if [[ -z "$what" ]]; then
@@ -756,35 +811,64 @@ do_uninstall() {
   fi
   [[ "$what" =~ ^(panel|node|all)$ ]] || die "uninstall what? panel, node or all"
   if [[ $YES -eq 0 && -n "$TTY" ]]; then
-    ask "Remove the $what$([[ $PURGE -eq 1 ]] && echo ' AND ITS DATA') from this server? Type yes" "no"
+    if [[ $PURGE -eq 0 ]]; then
+      say ""
+      say "  داده‌ها هم پاک شوند؟ (دیتابیس، کاربرها، تنظیمات، کلید نود)"
+      say "  Delete the data too? (database, users, settings, node key)"
+      ask "yes = delete everything, no = keep the data for a later install" "no"
+      [[ "$REPLY" == yes || "$REPLY" == y ]] && PURGE=1
+    fi
+    ask "Remove the $what$([[ $PURGE -eq 1 ]] && echo ' AND ALL ITS DATA') from this server? Type yes" "no"
     [[ "$REPLY" == yes ]] || die "cancelled"
   fi
   if [[ "$what" == panel || "$what" == all ]]; then
+    local pport sport
+    pport="$(panel_port listen)"; sport="$(panel_port subListen)"
     remove_service asanspart
     if [[ $PURGE -eq 1 ]]; then
+      drop_database
       rm -rf "$CONF_DIR" "$PANEL_DATA"
+      [[ -n "$pport" ]] && close_firewall "$pport"
+      [[ -n "$sport" ]] && close_firewall "$sport"
       ok "deleted the panel configuration and data"
-      say "The PostgreSQL database 'asanspart' was left alone. To delete it:"
-      say "  su postgres -c \"psql -c 'DROP DATABASE asanspart' -c 'DROP ROLE asanspart'\""
     else
-      say "Panel configuration and data were kept ($CONF_DIR, $PANEL_DATA). Use --purge to delete them."
+      say "Panel configuration and data were kept ($CONF_DIR, $PANEL_DATA and the database). Use --purge to delete them."
     fi
   fi
   if [[ "$what" == node || "$what" == all ]]; then
+    local nport=""
+    nport="$(grep -o -- '-listen :[0-9]*' "$UNIT_DIR/asanspart-node.service" 2>/dev/null | grep -o '[0-9]*$' || true)"
+    # Stopping the node also stops its OpenVPN and sing-box and takes back
+    # its firewall and routing rules.
     remove_service asanspart-node
     if [[ $PURGE -eq 1 ]]; then
+      # OpenVPN that the panel installed on this node goes too.
+      if [[ -f "$NODE_DATA/openvpn/.installed-by-asanspart" ]] && have apt-get; then
+        DEBIAN_FRONTEND=noninteractive apt-get purge -y -qq openvpn >/dev/null 2>&1 && ok "removed OpenVPN"
+      fi
       rm -rf "$NODE_DATA"
+      [[ -n "$nport" ]] && close_firewall "$nport"
       ok "deleted the node data"
     else
       say "Node data was kept ($NODE_DATA). With --purge it is deleted, and a new install then gets a new key."
     fi
   fi
-  if systemd_ok; then systemctl daemon-reload; fi
-  # The program stays while anything on this server still uses it.
-  if [[ ! -f "$UNIT_DIR/asanspart.service" && ! -f "$UNIT_DIR/asanspart-node.service" && ! -f "$PANEL_CONF" && ! -d "$NODE_DATA" ]]; then
-    rm -f "$BIN"
-    ok "removed $BIN"
+  # What is left when nothing on this server uses Asanspart any more.
+  if [[ ! -f "$UNIT_DIR/asanspart.service" && ! -f "$UNIT_DIR/asanspart-node.service" ]]; then
+    if systemd_ok; then systemctl disable --now asanspart-update.path >/dev/null 2>&1 || true; fi
+    rm -f "$UNIT_DIR/asanspart-update.path" "$UNIT_DIR/asanspart-update.service" "$MENU_BIN"
+    rm -rf "$LIB_DIR" "$UPDATE_DIR"
+    if [[ ! -f "$PANEL_CONF" && ! -d "$NODE_DATA" ]]; then
+      rm -f "$BIN"
+      rmdir "$CONF_DIR" 2>/dev/null || true
+      if id "$SERVICE_USER" >/dev/null 2>&1; then userdel "$SERVICE_USER" >/dev/null 2>&1 || true; fi
+      ok "removed the program, the \"asp\" menu and the updater"
+    else
+      ok "removed the \"asp\" menu and the updater (the data is kept)"
+    fi
   fi
+  if systemd_ok; then systemctl daemon-reload; fi
+  return 0
 }
 
 do_status() {

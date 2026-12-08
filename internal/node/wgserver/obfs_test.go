@@ -6,102 +6,167 @@ import (
 	"encoding/binary"
 	"strings"
 	"testing"
+
+	"golang.org/x/crypto/blake2s"
+	"golang.org/x/crypto/chacha20poly1305"
+	"golang.org/x/crypto/curve25519"
 )
 
-// msg is a WireGuard message of a type and size with random contents.
-func msg(typ uint32, size int) []byte {
-	p := make([]byte, size)
-	rand.Read(p) //nolint:errcheck
-	binary.LittleEndian.PutUint32(p, typ)
-	return p
-}
-
-// clientSend is what an AmneziaWG client puts on the wire for a WireGuard
-// message (written from AmneziaWG's description, not from wrap).
-func clientSend(o Obfs, p []byte) []byte {
-	typ := binary.LittleEndian.Uint32(p)
-	var s int
-	var h uint32
-	switch typ {
-	case wgInit:
-		s, h = o.S1, o.H1
-	case wgResponse:
-		s, h = o.S2, o.H2
-	case wgCookie:
-		h = o.H3
-	default:
-		h = o.H4
+func keyPair(t *testing.T) (priv, pub [32]byte) {
+	t.Helper()
+	rand.Read(priv[:]) //nolint:errcheck
+	priv[0] &= 248
+	priv[31] = (priv[31] & 127) | 64
+	p, err := curve25519.X25519(priv[:], curve25519.Basepoint)
+	if err != nil {
+		t.Fatal(err)
 	}
-	out := make([]byte, s+len(p))
-	rand.Read(out[:s]) //nolint:errcheck
-	copy(out[s:], p)
-	binary.LittleEndian.PutUint32(out[s:], h)
-	return out
+	copy(pub[:], p)
+	return priv, pub
 }
 
-// clientReceive is how an AmneziaWG client reads what the server sent.
-func clientReceive(o Obfs, p []byte) []byte {
-	switch {
-	case len(p) == respSize+o.S2 && binary.LittleEndian.Uint32(p[o.S2:]) == o.H2:
-		out := append([]byte{}, p[o.S2:]...)
-		binary.LittleEndian.PutUint32(out, wgResponse)
-		return out
-	case len(p) == cookieSize && binary.LittleEndian.Uint32(p) == o.H3:
-		out := append([]byte{}, p...)
-		binary.LittleEndian.PutUint32(out, wgCookie)
-		return out
-	case binary.LittleEndian.Uint32(p) == o.H4:
-		out := append([]byte{}, p...)
-		binary.LittleEndian.PutUint32(out, wgData)
-		return out
+// initiation builds a real WireGuard handshake initiation from a client to
+// a server, as far as the server's first steps read it, with header typ and
+// its MAC1 made over that header (as AmneziaWG does).
+func initiation(t *testing.T, clientPub, serverPub [32]byte, typ, sender uint32) []byte {
+	t.Helper()
+	msg := make([]byte, initSize)
+	binary.LittleEndian.PutUint32(msg, typ)
+	binary.LittleEndian.PutUint32(msg[4:], sender)
+	ePriv, ePub := keyPair(t)
+	copy(msg[8:40], ePub[:])
+	var h, ck, key [blake2s.Size]byte
+	mixHash(&h, &initialHash, serverPub[:])
+	mixHash(&h, &h, ePub[:])
+	kdf1(&ck, initialChainKey[:], ePub[:])
+	ss, err := curve25519.X25519(ePriv[:], serverPub[:])
+	if err != nil {
+		t.Fatal(err)
 	}
-	return nil
+	kdf2(&ck, &key, ck[:], ss)
+	aead, _ := chacha20poly1305.New(key[:])
+	var nonce [chacha20poly1305.NonceSize]byte
+	aead.Seal(msg[40:40], nonce[:], clientPub[:], h[:])
+	rand.Read(msg[88:116]) //nolint:errcheck // the timestamp, not read here
+	k := mac1Key(serverPub[:])
+	mac1(&k, msg, false)
+	return msg
 }
 
-func TestObfsRoundTrip(t *testing.T) {
-	for range 50 {
+func testBind(t *testing.T, o Obfs) (*obfsBind, [32]byte) {
+	t.Helper()
+	priv, pub := keyPair(t)
+	b, err := WrapBind(nil, o, priv[:])
+	if err != nil {
+		t.Fatal(err)
+	}
+	return b.(*obfsBind), pub
+}
+
+// TestObfsHandshake runs a handshake the way an AmneziaWG client and the
+// node's standard WireGuard see it: every MAC must be right on both sides.
+func TestObfsHandshake(t *testing.T) {
+	for range 20 {
 		o := RandomObfs()
 		if err := o.Validate(); err != nil {
 			t.Fatalf("random settings invalid: %v (%+v)", err, o)
 		}
-		// Client to server: initiation, data, cookie.
-		for _, m := range [][]byte{msg(wgInit, initSize), msg(wgData, 32), msg(wgData, 1400), msg(wgCookie, cookieSize)} {
-			wire := clientSend(o, m)
-			if bytes.Equal(wire[:4], m[:4]) {
-				t.Fatal("the header was not disguised")
-			}
-			buf := make([]byte, 2048)
-			copy(buf, wire)
-			n := o.unwrap(buf[:len(wire)])
-			if n != len(m) || !bytes.Equal(buf[:n], m) {
-				t.Fatalf("server read type %d wrong: n=%d want %d", m[0], n, len(m))
-			}
+		b, serverPub := testBind(t, o)
+		_, clientPub := keyPair(t)
+		const ep = "203.0.113.7:51820"
+
+		// Client → server: S1 random bytes, then the initiation with H1.
+		init := initiation(t, clientPub, serverPub, o.H1, 0xabcdef01)
+		wire := make([]byte, o.S1, o.S1+len(init))
+		rand.Read(wire) //nolint:errcheck
+		wire = append(wire, init...)
+		n := b.unwrap(wire, ep)
+		if n != initSize {
+			t.Fatalf("initiation dropped (n=%d)", n)
 		}
-		// Server to client: response, cookie, data.
-		for _, m := range [][]byte{msg(wgResponse, respSize), msg(wgCookie, cookieSize), msg(wgData, 600)} {
-			orig := append([]byte{}, m...)
-			wire := o.wrap(m)
-			if typ := binary.LittleEndian.Uint32(orig); typ == wgResponse && len(wire) != respSize+o.S2 {
-				t.Fatalf("response is %d bytes, want %d", len(wire), respSize+o.S2)
-			}
-			got := clientReceive(o, wire)
-			if !bytes.Equal(got, orig) {
-				t.Fatalf("client read type %d wrong", orig[0])
-			}
+		got := wire[:n]
+		if header(got) != wgInit {
+			t.Fatalf("type %d, want 1", header(got))
+		}
+		if !mac1(&b.selfKey, got, true) {
+			t.Fatal("WireGuard would refuse the initiation: wrong MAC1")
+		}
+		if !bytes.Equal(got[4:len(got)-32], init[4:len(init)-32]) {
+			t.Fatal("the initiation's body changed")
+		}
+
+		// Server → client: WireGuard's response to that initiation (MAC1
+		// for the client over type 2), disguised by the bind.
+		resp := make([]byte, respSize)
+		rand.Read(resp) //nolint:errcheck
+		binary.LittleEndian.PutUint32(resp, wgResponse)
+		binary.LittleEndian.PutUint32(resp[8:], 0xabcdef01) // receiver = client's sender
+		ck := mac1Key(clientPub[:])
+		mac1(&ck, resp, false)
+		out, ok := b.wrap(append([]byte{}, resp...), ep)
+		if !ok || len(out) != respSize+o.S2 {
+			t.Fatalf("response not sent (ok=%v, %d bytes)", ok, len(out))
+		}
+		msg := out[o.S2:]
+		if header(msg) != o.H2 {
+			t.Fatal("response header not disguised")
+		}
+		if !mac1(&ck, msg, true) {
+			t.Fatal("the AmneziaWG client would refuse the response: wrong MAC1")
+		}
+
+		// A handshake the server starts goes to the client it learned.
+		init2 := make([]byte, initSize)
+		binary.LittleEndian.PutUint32(init2, wgInit)
+		out, ok = b.wrap(init2, ep)
+		if !ok || len(out) != initSize+o.S1 || header(out[o.S1:]) != o.H1 || !mac1(&ck, out[o.S1:], true) {
+			t.Fatal("server initiation wrong")
+		}
+		if _, ok := b.wrap(append([]byte{}, init2...), "198.51.100.1:1"); ok {
+			t.Fatal("initiation to an unknown client was sent")
+		}
+
+		// Data both ways.
+		data := make([]byte, 96)
+		rand.Read(data) //nolint:errcheck
+		binary.LittleEndian.PutUint32(data, o.H4)
+		if n := b.unwrap(data, ep); n != 96 || header(data) != wgData {
+			t.Fatal("data from the client dropped")
+		}
+		out, _ = b.wrap(data, ep)
+		if header(out) != o.H4 {
+			t.Fatal("data to the client not disguised")
 		}
 	}
 }
 
-func TestObfsDropsJunkAndPlainWireGuard(t *testing.T) {
+func TestObfsDropsJunkAndForgery(t *testing.T) {
 	o := Obfs{Jc: 4, Jmin: 40, Jmax: 70, S1: 20, S2: 30, H1: 1001, H2: 1002, H3: 1003, H4: 1004}
-	if err := o.Validate(); err != nil {
-		t.Fatal(err)
+	b, serverPub := testBind(t, o)
+	_, clientPub := keyPair(t)
+	msg := func(typ uint32, size int) []byte {
+		p := make([]byte, size)
+		rand.Read(p) //nolint:errcheck
+		binary.LittleEndian.PutUint32(p, typ)
+		return p
 	}
-	// Junk packets, a QUIC-looking signature packet and plain WireGuard.
-	for _, p := range [][]byte{msg(0x12345678, 50), msg(0x40ff0000, 70), {0xc3, 0, 0, 0, 1, 8}, msg(wgInit, initSize), msg(wgData, 100)} {
-		if n := o.unwrap(append([]byte{}, p...)); n != 0 {
-			t.Fatalf("packet of %d bytes (header %x) was let through as %d bytes", len(p), p[:4], n)
+	// Junk, a QUIC-looking packet and plain WireGuard.
+	for _, p := range [][]byte{msg(0x12345678, 50), msg(0x40ff0000, 70), {0xc3, 0, 0, 0, 1, 8}, msg(wgInit, initSize), msg(wgData, 96)} {
+		if n := b.unwrap(append([]byte{}, p...), "x:1"); n != 0 {
+			t.Fatalf("packet of %d bytes (header %x) let through as %d bytes", len(p), p[:4], n)
 		}
+	}
+	// An initiation with H1 but a MAC1 made for another server.
+	_, otherPub := keyPair(t)
+	bad := append(make([]byte, o.S1), initiation(t, clientPub, otherPub, o.H1, 1)...)
+	if n := b.unwrap(bad, "x:1"); n != 0 {
+		t.Fatal("initiation with a wrong MAC1 let through")
+	}
+	// A plain-WireGuard MAC (made over type 1) is wrong for AmneziaWG.
+	plain := initiation(t, clientPub, serverPub, wgInit, 1)
+	binary.LittleEndian.PutUint32(plain, o.H1)
+	if n := b.unwrap(append(make([]byte, o.S1), plain...), "x:1"); n != 0 {
+		t.Fatal("initiation with a MAC over the wrong header let through")
 	}
 }
 
