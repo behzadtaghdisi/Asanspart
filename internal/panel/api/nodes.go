@@ -352,6 +352,9 @@ func (s *Server) subscription(w http.ResponseWriter, r *http.Request, token stri
 	if title == "" {
 		title = s.opt.SubTitle
 	}
+	if title == "" {
+		title = u.Username
+	}
 	set.Announce, set.PageNote = expand(set.Announce), expand(set.PageNote)
 	set.SupportURL, set.WebPageURL = expand(set.SupportURL), expand(set.WebPageURL)
 	links := sub.Links
@@ -379,7 +382,7 @@ func (s *Server) subscription(w http.ResponseWriter, r *http.Request, token stri
 					Content: f.Content, Username: f.Username, Password: f.Password})
 			}
 		}
-		err := subpage.Render(w, subpage.Data{Daily: daily, BrandName: brand.Name, BrandLogo: brand.Logo, Files: files,
+		err := subpage.Render(w, subpage.Data{Daily: daily, BrandLogo: brand.Logo, Files: files,
 			Lang: set.PageLang, Title: title, Username: u.Username, Status: string(u.Status), Blocked: sub.Blocked,
 			UsedBytes: u.TrafficUsedBytes, LimitBytes: u.TrafficLimitBytes, ExpireAt: u.ExpireAt, HoldDays: u.HoldDays,
 			Announce: set.Announce, Note: set.PageNote, SubURL: s.subURL(r, token), Links: pageLinks(sub, links),

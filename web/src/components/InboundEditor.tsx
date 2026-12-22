@@ -1946,7 +1946,8 @@ const WG_SIGNATURES: { value: string; fa: string; en: string; i1: string }[] = [
   { value: 'none', fa: 'بدون بسته‌ی امضا', en: 'No signature packet', i1: '' },
   // QUIC v1 Initial: long header, version 1, 8-byte DCID, no SCID or
   // token, a 1232-byte payload; the usual size of a browser's first packet.
-  { value: 'quic', fa: 'شبیه QUIC (HTTP/3)', en: 'Looks like QUIC (HTTP/3)', i1: '<b 0xc30000000108><r 8><b 0x000044d0><r 1232>' },
+  // One tag may ask for at most 1000 bytes: the apps refuse the file otherwise.
+  { value: 'quic', fa: 'شبیه QUIC (HTTP/3)', en: 'Looks like QUIC (HTTP/3)', i1: '<b 0xc30000000108><r 8><b 0x000044d0><r 1000><r 232>' },
   // A DNS query for a random .com name, type A.
   { value: 'dns', fa: 'شبیه درخواست DNS', en: 'Looks like a DNS query', i1: '<r 2><b 0x010000010000000000000a><r 10><b 0x03636f6d0000010001>' },
   { value: 'random', fa: 'بایت تصادفی', en: 'Random bytes', i1: '<r 96>' },
@@ -1969,14 +1970,20 @@ function WGObfsSection(b: TabProps) {
   const raw = b.value;
   const o: Json | undefined = getPath(raw, '_asp.obfs');
   const on = !!o?.enabled;
-  const i1: string = o?.i?.[0] ?? '';
+  // Older panels saved the QUIC signature with one 1232-byte tag.
+  const i1: string = (o?.i?.[0] ?? '').replace('<r 1232>', '<r 1000><r 232>');
   const sig = WG_SIGNATURES.find((x) => x.i1 === i1)?.value ?? (i1 ? 'custom' : 'none');
   const set = (next: Json | undefined) => b.onChange(setPath(raw, '_asp.obfs', next));
   return (
     <Section title={t('استتار (AmneziaWG)', 'Disguise (AmneziaWG)')}>
       <Switch
         checked={on}
-        onChange={(e) => set(e.currentTarget.checked ? { ...randomObfs(), ...(o?.h1 ? { ...o, enabled: true } : {}), i: o?.i ?? [WG_SIGNATURES[1].i1] } : { ...o, enabled: false })}
+        onChange={(e) => {
+          if (!e.currentTarget.checked) return set({ ...o, enabled: false });
+          const next = setPath(raw, '_asp.obfs', { ...randomObfs(), ...(o?.h1 ? { ...o, enabled: true } : {}), i: o?.i ?? [WG_SIGNATURES[1].i1] });
+          // Amnezia's own default; plain WireGuard's 1420 is too big on many mobile networks.
+          b.onChange(getPath(raw, 'settings.mtu') === 1420 ? setPath(next, 'settings.mtu', 1280) : next);
+        }}
         label={t('فعال', 'On')}
         description={t('فقط برنامه‌های AmneziaWG و Amnezia VPN وصل می‌شوند (فایل .conf از صفحه‌ی اشتراک).', 'Only AmneziaWG and Amnezia VPN apps connect (the .conf file on the subscription page).')}
       />

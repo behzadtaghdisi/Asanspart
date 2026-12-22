@@ -7,7 +7,7 @@
 دو راه وجود دارد:
 
 - **مرورگر:** `POST /api/auth/login` دو کوکی می‌گذارد: `asp_session` و `asp_csrf`. هر درخواستی که چیزی را تغییر می‌دهد (POST، PUT، PATCH، DELETE) باید مقدار کوکی `asp_csrf` را در هدر `X-CSRF-Token` هم بفرستد.
-- **ربات و اسکریپت:** توکن API از `POST /api/account/tokens` می‌گیری و در هدر `Authorization: Bearer asp_...` می‌فرستی. با توکن، CSRF لازم نیست.
+- **ربات و اسکریپت:** توکن API از `POST /api/account/tokens` می‌گیری و در هدر `Authorization: Bearer asp_...` می‌فرستی. اگر ربات فقط یک هدر ساده می‌پذیرد، `X-API-Key: asp_...` هم کار می‌کند. با توکن، CSRF لازم نیست.
 
 ```bash
 BASE=https://panel.example.com:2053/k3j9x/api
@@ -156,6 +156,9 @@ curl -s -H "Authorization: Bearer $TOKEN" "$BASE/users?status=active&sort=expire
 | `GET /api/health` | وضعیت و نسخه |
 
 ### نگه‌داری، بکاپ و انتقال (فقط مالک)
+
+از نسخه‌ی 1.0 این کارها **با توکن API ممکن نیست** (جواب 403)، حتی با توکن مالک: بکاپ کلید رمزنگاری پنل را دارد و به‌روزرسانی برنامه‌ی سرور را عوض می‌کند، پس لو رفتن توکن یک ربات نباید به آن‌ها برسد. از داخل پنل انجامشان بده، یا روی سرور با `asanspart panel backup` و `asanspart panel restore` (برای بکاپ خودکار با cron). `POST /api/system/restart` هم همین‌طور است. توکن‌ها نمی‌توانند حساب مالک بسازند یا تغییر دهند.
+
 | درخواست | کار |
 |---|---|
 | `GET /api/system/backup` | فایل بکاپ کامل (`.json.gz`): همه‌ی جدول‌ها به‌علاوه‌ی کلید رمزنگاری پنل |

@@ -25,7 +25,8 @@ import { useState } from 'react';
 import { CopyField, PageHeader, QR } from '../components/ui';
 import { del, get, post, put } from '../lib/api';
 import { useCan, useMe } from '../lib/auth';
-import { fieldError } from '../lib/errors';
+import { digits } from '../lib/copy';
+import { errorText, fieldError } from '../lib/errors';
 import { useI18n } from '../lib/i18n';
 import { useAction } from '../lib/queries';
 import type { ApiToken, Session } from '../lib/types';
@@ -192,7 +193,7 @@ function TwoFactorCard() {
           <Code block className="ltr" style={{ columns: 2, fontSize: 14, lineHeight: 1.9 }}>
             {codes?.join('\n')}
           </Code>
-          <CopyField label={t('همه', 'All')} value={codes?.join('\n') ?? ''} />
+          <CopyField label={t('همه', 'All')} value={codes?.join('\n') ?? ''} full />
         </Stack>
       </Modal>
 
@@ -427,11 +428,19 @@ function TokensCard() {
             label={t('اعتبار (روز)', 'Valid for (days)')}
             description={t('خالی = بدون انقضا', 'empty = no expiry')}
             value={days}
-            onChange={(e) => setDays(e.currentTarget.value.replace(/\D/g, ''))}
+            onChange={(e) => setDays(digits(e.currentTarget.value))}
           />
           <Text size="xs" c="dimmed">
-            {t('توکن همان دسترسی‌های حساب تو را دارد.', 'The token has the same permissions as your account.')}
+            {t(
+              'توکن همان دسترسی‌های حساب تو را دارد، جز بکاپ، بازگردانی، به‌روزرسانی و ری‌استارت پنل که فقط از داخل پنل ممکن است.',
+              'The token has the same permissions as your account, except backup, restore, update and restart, which only work from inside the panel.',
+            )}
           </Text>
+          {add.error != null && !fieldError(add.error, 'name', i) && !fieldError(add.error, 'allowedIps', i) && (
+            <Alert color="red" variant="light">
+              {errorText(add.error, i)}
+            </Alert>
+          )}
           <Button variant="gradient" disabled={!name.trim()} loading={add.isPending} onClick={() => add.mutate(undefined)}>
             {t('ساخت توکن', 'Create token')}
           </Button>
@@ -442,7 +451,7 @@ function TokensCard() {
           <Alert color="orange" variant="light">
             {t('توکن را همین حالا کپی کن؛ دوباره نمایش داده نمی‌شود.', 'Copy the token now; it is not shown again.')}
           </Alert>
-          <CopyField label={t('توکن', 'Token')} value={secret ?? ''} />
+          <CopyField label={t('توکن', 'Token')} value={secret ?? ''} full />
         </Stack>
       </Modal>
     </Card>
@@ -477,10 +486,10 @@ function BrandingCard() {
           <Text fw={700}>🎨 {t('لوگو و نام برند', 'Logo and brand name')}</Text>
           <Text size="xs" c="dimmed" mt={4}>
             {me.account.isOwner
-              ? t('لوگو و نام پنل؛ نماینده‌ها می‌توانند برای خودشان عوضش کنند.', 'The panel’s logo and name; resellers may change theirs.')
+              ? t('لوگوی پنل؛ نماینده‌ها می‌توانند برای خودشان عوضش کنند. نام اختیاری است و خالی یعنی فقط لوگو.', 'The panel’s logo; resellers may change theirs. The name is optional: empty shows only the logo.')
               : t(
-                  'در پنل خودت، زیرنماینده‌هایت و صفحه‌ی اشتراک کاربرانت نشان داده می‌شود، و نام برند اسم اشتراک در برنامه‌های کاربرانت می‌شود.',
-                  'Shown in your panel, your sub-accounts and your users’ subscription page; the brand name also names the subscription in your users’ apps.',
+                  'لوگو در پنل خودت، زیرنماینده‌هایت و صفحه‌ی اشتراک کاربرانت نشان داده می‌شود؛ نام برند در پنل و به‌عنوان اسم اشتراک در برنامه‌های کاربرانت می‌آید، نه در صفحه‌ی اشتراک.',
+                  'The logo shows in your panel, your sub-accounts and your users’ subscription page; the name shows in the panel and names the subscription in your users’ apps, not on the subscription page.',
                 )}
           </Text>
         </div>
@@ -488,13 +497,13 @@ function BrandingCard() {
           {logo ? (
             <img src={logo} alt="" className="brand-logo" style={{ width: 56, height: 56 }} />
           ) : (
-            <div className="brand-mark" style={{ width: 56, height: 56 }} />
+            <img src="logo.png" alt="" className="brand-logo" style={{ width: 56, height: 56 }} />
           )}
-          <Text fw={800}>{name || b?.name || 'Asanspart'}</Text>
+          {name && <Text fw={800}>{name}</Text>}
         </Group>
       </Group>
       <SimpleGrid cols={{ base: 1, sm: 2 }} mt="md">
-        <TextInput label={t('نام برند', 'Brand name')} placeholder="Asanspart" value={name} onChange={(e) => setName(e.currentTarget.value)} maxLength={40} />
+        <TextInput label={t('نام برند', 'Brand name')} value={name} onChange={(e) => setName(e.currentTarget.value)} maxLength={40} />
         <FileInput
           label={t('لوگو (PNG، JPG، WebP، SVG — حداکثر ۳۰۰KB)', 'Logo (PNG, JPG, WebP, SVG — max 300 KB)')}
           accept="image/png,image/jpeg,image/webp,image/svg+xml,image/gif"

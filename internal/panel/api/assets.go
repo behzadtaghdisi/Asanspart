@@ -20,6 +20,10 @@ func (s *Server) assetRoutes() {
 		// Files can be tens of megabytes; give the upload time.
 		http.NewResponseController(w).SetReadDeadline(time.Now().Add(15 * time.Minute)) //nolint:errcheck
 		s.authed(func(r *http.Request, a *core.Actor) (any, error) {
+			// Before reading up to 128 MB into memory.
+			if err := s.svc.CanManageInbounds(a); err != nil {
+				return nil, err
+			}
 			content, err := io.ReadAll(io.LimitReader(r.Body, core.MaxAssetBytes+1))
 			if err != nil {
 				return nil, &core.Error{Kind: core.KindInvalid, Code: "upload_failed", Message: "upload failed: " + err.Error()}

@@ -18,6 +18,7 @@ import { useQuery } from '@tanstack/react-query';
 import { useState } from 'react';
 import { get } from '../lib/api';
 import { useCan, useMe } from '../lib/auth';
+import { digits } from '../lib/copy';
 import { fieldError } from '../lib/errors';
 import { GB, useI18n } from '../lib/i18n';
 import { RESET_STRATEGIES, useAdmins, useGroups, usePlans, useResetLabels } from '../lib/queries';
@@ -440,7 +441,7 @@ export function UserForm({
                   <TextInput
                     label={t('آیدی تلگرام', 'Telegram ID')}
                     value={v.telegramId}
-                    onChange={(e) => set('telegramId', e.currentTarget.value.replace(/\D/g, ''))}
+                    onChange={(e) => set('telegramId', digits(e.currentTarget.value))}
                     classNames={{ input: 'ltr' }}
                   />
                   <TextInput

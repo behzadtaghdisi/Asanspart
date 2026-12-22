@@ -257,6 +257,9 @@ func wireGuardSpec(in *Inbound, c Client, s *outbound.Spec) (*outbound.Spec, err
 	mtu := raw.Settings.MTU
 	if mtu == 0 {
 		mtu = 1420
+		if in.WGObfs() != nil {
+			mtu = AmneziaMTU
+		}
 	}
 	s.Protocol = outbound.WireGuard
 	s.WireGuard = &outbound.WireGuardOptions{PrivateKey: priv, PeerPublicKey: pub, MTU: mtu, KeepAlive: 25,

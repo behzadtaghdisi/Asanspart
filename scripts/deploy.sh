@@ -12,7 +12,7 @@ set -Eeuo pipefail
 
 PANEL="${PANEL:?set PANEL=panel-server-ip}"
 NODES="${NODES:-}"
-GO_VERSION="1.26.0"
+GO_VERSION="1.26.12"
 SSH="ssh -o StrictHostKeyChecking=accept-new"
 SCP="scp -o StrictHostKeyChecking=accept-new"
 

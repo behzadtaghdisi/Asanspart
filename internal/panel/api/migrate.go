@@ -29,12 +29,7 @@ const maxBackup = 1 << 30
 
 func (s *Server) migrateRoutes() {
 	m := s.mux
-	owner := func(a *core.Actor) error {
-		if !a.Owner {
-			return core.Forbidden("only the owner may do this")
-		}
-		return nil
-	}
+	owner := func(a *core.Actor) error { return a.RequireOwnerSession() }
 
 	// Backup: the whole database as one file.
 	m.HandleFunc("GET /api/system/backup", s.rawAuthed(func(w http.ResponseWriter, r *http.Request, a *core.Actor) error {
@@ -118,6 +113,9 @@ func (s *Server) migrateRoutes() {
 
 	// Back to Remnawave.
 	m.HandleFunc("GET /api/migrate/remnawave/out", s.rawAuthed(func(w http.ResponseWriter, r *http.Request, a *core.Actor) error {
+		if err := owner(a); err != nil {
+			return err
+		}
 		script, err := s.svc.RemnawaveScript(r.Context(), a)
 		if err != nil {
 			return err

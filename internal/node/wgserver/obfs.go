@@ -290,7 +290,10 @@ func (b *obfsBind) unwrap(p []byte, ep string) int {
 	case n == cookieSize && header(p) == o.H3:
 		binary.LittleEndian.PutUint32(p, wgCookie)
 		return n
-	case n >= minData && n%16 == 0 && header(p) == o.H4:
+	case n >= minData && header(p) == o.H4:
+		// The size need not be a multiple of 16: WireGuard pads a packet to
+		// 16 bytes but never past the MTU, so a full packet (1420 + 32
+		// bytes at the usual MTU) is not. WireGuard checks the rest.
 		binary.LittleEndian.PutUint32(p, wgData)
 		return n
 	}

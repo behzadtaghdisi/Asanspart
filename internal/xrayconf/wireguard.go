@@ -8,6 +8,8 @@ import (
 	"errors"
 	"fmt"
 	"net/netip"
+	"regexp"
+	"strconv"
 	"strings"
 
 	"golang.org/x/crypto/curve25519"
@@ -86,6 +88,10 @@ func WGPeerIP(subnet string, id int64) netip.Addr {
 	return addr
 }
 
+// AmneziaMTU is the MTU of an AmneziaWG client when the inbound names none:
+// Amnezia's own default, which also passes on mobile networks.
+const AmneziaMTU = 1280
+
 // WireGuardConf writes a WireGuard client config file, as the WireGuard
 // apps import it.
 //
@@ -94,6 +100,9 @@ func WGPeerIP(subnet string, id int64) netip.Addr {
 func WireGuardConf(private, address, serverPublic, endpoint string, mtu int, dns []string, obfs *WGObfs) string {
 	if mtu == 0 {
 		mtu = 1420
+		if obfs != nil {
+			mtu = AmneziaMTU
+		}
 	}
 	if len(dns) == 0 {
 		dns = []string{"1.1.1.1", "8.8.8.8"}
@@ -274,10 +283,34 @@ func (o *WGObfs) ClientLines() string {
 		o.Jc, o.Jmin, o.Jmax, o.S1, o.S2, o.H1, o.H2, o.H3, o.H4)
 	for i, v := range o.I {
 		if v != "" {
-			s += fmt.Sprintf("I%d = %s\n", i+1, v)
+			s += fmt.Sprintf("I%d = %s\n", i+1, splitRandomTags(v))
 		}
 	}
 	return s
+}
+
+// maxRandomTag is the most random bytes one tag of a signature packet may
+// ask for: several versions of the AmneziaWG apps refuse the whole file
+// when a tag asks for more.
+const maxRandomTag = 1000
+
+var randomTagRe = regexp.MustCompile(`<(r|rc|rd) (\d{1,5})>`)
+
+// splitRandomTags writes "<r 1232>" as "<r 1000><r 232>", which makes the
+// same packet and is accepted by every AmneziaWG version.
+func splitRandomTags(s string) string {
+	return randomTagRe.ReplaceAllStringFunc(s, func(tag string) string {
+		m := randomTagRe.FindStringSubmatch(tag)
+		n, err := strconv.Atoi(m[2])
+		if err != nil || n <= maxRandomTag {
+			return tag
+		}
+		var b strings.Builder
+		for ; n > 0; n -= maxRandomTag {
+			fmt.Fprintf(&b, "<%s %d>", m[1], min(n, maxRandomTag))
+		}
+		return b.String()
+	})
 }
 
 // WGPrivateStd returns a WireGuard private key in standard base64, as

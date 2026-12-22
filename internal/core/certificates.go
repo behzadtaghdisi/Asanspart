@@ -230,7 +230,12 @@ func (s *Service) CreateCertificate(ctx context.Context, a *Actor, in Certificat
 			}
 			return nil, errInvalid("token", "required", "a Cloudflare API token is needed")
 		}
-		sealed := s.Box.Seal(strings.TrimSpace(in.Token))
+		// Tokens are often copied together with "Bearer " from an example.
+		dnsToken := strings.TrimSpace(in.Token)
+		if f := strings.Fields(dnsToken); len(f) == 2 && strings.EqualFold(f[0], "bearer") {
+			dnsToken = f[1]
+		}
+		sealed := s.Box.Seal(dnsToken)
 		token = &sealed
 	case "upload":
 		info, err := certs.Inspect(in.CertPEM, in.KeyPEM)

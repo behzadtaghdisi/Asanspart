@@ -310,7 +310,9 @@ func (a *Actor) canManage(target *Admin) bool {
 		return false
 	}
 	if target.IsOwner {
-		return a.Owner
+		// Not with an API token: setting another owner's password would
+		// turn a leaked token into a full sign-in.
+		return a.Owner && a.Via != "token"
 	}
 	switch a.Scope(policy.AdminsManage) {
 	case policy.ScopeAll:
@@ -365,6 +367,9 @@ func (s *Service) CreateAdmin(ctx context.Context, a *Actor, in AdminInput) (*Ad
 	if in.IsOwner {
 		if !a.Owner {
 			return nil, errForbidden("only owners can create owners")
+		}
+		if a.Via == "token" {
+			return nil, errForbidden("API tokens cannot create owners; sign in to the panel")
 		}
 	} else {
 		r, err := s.getRole(ctx, s.DB, in.RoleID)

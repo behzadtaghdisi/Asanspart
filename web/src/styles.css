@@ -48,16 +48,6 @@ body {
   background-color: var(--asp-surface-strong) !important;
 }
 
-.brand-mark {
-  width: 36px;
-  height: 36px;
-  border-radius: 11px;
-  display: grid;
-  place-items: center;
-  background: var(--mantine-color-brand-4);
-  box-shadow: 0 8px 24px -8px color-mix(in srgb, var(--mantine-color-brand-4) 70%, transparent);
-  color: var(--asp-on-accent);
-}
 .gradient-text {
   background: linear-gradient(135deg, var(--mantine-color-brand-4), var(--asp-second, var(--mantine-color-teal-4)));
   -webkit-background-clip: text;
@@ -288,7 +278,7 @@ body {
   font-weight: 800;
   letter-spacing: 0.02em;
   color: var(--asp-on-accent);
-  background: linear-gradient(135deg, var(--mantine-color-brand-4), var(--mantine-color-teal-4));
+  background: linear-gradient(135deg, var(--mantine-color-brand-4), var(--asp-second));
 }
 
 .var-row {
@@ -508,7 +498,7 @@ body {
 
 /* Accents: the gradient's second color follows the theme color. */
 [data-accent='lime'] {
-  --asp-second: var(--mantine-color-teal-4);
+  --asp-second: var(--mantine-color-brand-6);
 }
 [data-accent='sand'] {
   --asp-second: var(--mantine-color-orange-5);
@@ -524,6 +514,16 @@ body {
   height: 16px;
   border-radius: 50%;
   display: inline-block;
+  box-shadow: inset 0 0 0 1px rgba(0, 0, 0, 0.15);
+}
+
+.swatch-pick {
+  width: 40px;
+  height: 40px;
+  border-radius: 12px;
+  display: grid;
+  place-items: center;
+  color: #111;
   box-shadow: inset 0 0 0 1px rgba(0, 0, 0, 0.15);
 }
 
@@ -815,10 +815,7 @@ h1.mantine-Title-root {
 }
 
 .login-logo { position: relative; z-index: 1; display: flex; flex-direction: column; align-items: center; gap: 18px; text-align: center; }
-.brand-mark-xl { width: 128px; height: 128px; border-radius: 36px; box-shadow: 0 30px 80px -20px color-mix(in srgb, var(--mantine-color-brand-4) 80%, transparent); }
-.login-word { font-size: 52px; font-weight: 900; letter-spacing: -0.035em; line-height: 1;
-  background: linear-gradient(135deg, var(--mantine-color-text), var(--mantine-color-brand-5)); -webkit-background-clip: text; background-clip: text; color: transparent; }
-.login-sub { font-size: 12px; font-weight: 800; letter-spacing: .32em; color: var(--asp-accent-text); }
+.brand-logo-xl { width: 176px; height: 176px; border-radius: 42px; box-shadow: 0 30px 80px -20px color-mix(in srgb, var(--mantine-color-brand-4) 55%, transparent); }
 .login-poster .orbit { inset-inline-end: auto; left: 50%; transform: translate(-50%, -50%); width: 520px; height: 520px; }
 
 /* Bulk action bar above the users table. */
@@ -829,4 +826,4 @@ h1.mantine-Title-root {
   animation: page-in 160ms ease-out;
 }
 
-.brand-logo { width: 36px; height: 36px; border-radius: 11px; object-fit: contain; flex: none; background: var(--asp-muted-bg); }
+.brand-logo { width: 40px; height: 40px; border-radius: 11px; object-fit: contain; flex: none; background: var(--asp-muted-bg); }

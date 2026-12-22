@@ -1,9 +1,10 @@
 import {
-  ActionIcon, Badge, Box, Card, CopyButton, Group, NumberInput, Stack, Text, ThemeIcon, Title, Tooltip, type NumberInputProps,
+  ActionIcon, Badge, Box, Button, Card, Group, NumberInput, Stack, Text, ThemeIcon, Title, Tooltip, type NumberInputProps,
 } from '@mantine/core';
 import { IconCheck, IconCopy, IconInbox } from '@tabler/icons-react';
 import QRCode from 'qrcode';
-import { useEffect, useState, type ReactNode } from 'react';
+import { useEffect, useRef, useState, type ReactNode } from 'react';
+import { copyText } from '../lib/copy';
 import { GB, useI18n } from '../lib/i18n';
 import type { UserStatus } from '../lib/types';
 
@@ -12,7 +13,7 @@ export function PageHeader({ title, subtitle, icon, actions }: { title: string; 
     <Group justify="space-between" align="flex-end" mb="lg" gap="md" wrap="wrap">
       <Group gap="md" wrap="nowrap">
         {icon && (
-          <ThemeIcon size={46} radius="md" variant="gradient" style={{ boxShadow: '0 10px 26px -12px rgba(193,239,51,.6)' }}>
+          <ThemeIcon size={46} radius="md" variant="gradient" style={{ boxShadow: '0 10px 26px -12px color-mix(in srgb, var(--mantine-color-brand-4) 60%, transparent)' }}>
             {icon}
           </ThemeIcon>
         )}
@@ -115,9 +116,9 @@ export function UsageBar({ used, limit, compact }: { used: number; limit: number
             background:
               limit > 0
                 ? color === 'brand'
-                  ? 'linear-gradient(90deg, var(--mantine-color-brand-4), var(--mantine-color-teal-4))'
+                  ? 'linear-gradient(90deg, var(--mantine-color-brand-4), var(--asp-second))'
                   : `var(--mantine-color-${color}-5)`
-                : 'linear-gradient(90deg, var(--mantine-color-brand-4), var(--mantine-color-teal-4))',
+                : 'linear-gradient(90deg, var(--mantine-color-brand-4), var(--asp-second))',
             opacity: limit > 0 ? 1 : 0.35,
           }}
         />
@@ -126,22 +127,37 @@ export function UsageBar({ used, limit, compact }: { used: number; limit: number
   );
 }
 
+/** Copies on click and remembers for a moment how it went. */
+function useCopy(value: string) {
+  const [state, setState] = useState<'idle' | 'copied' | 'failed'>('idle');
+  const timer = useRef<number>(undefined);
+  useEffect(() => () => window.clearTimeout(timer.current), []);
+  const copy = async () => {
+    const ok = await copyText(value);
+    setState(ok ? 'copied' : 'failed');
+    window.clearTimeout(timer.current);
+    timer.current = window.setTimeout(() => setState('idle'), ok ? 1500 : 5000);
+  };
+  return { state, copy };
+}
+
 export function Copy({ value, size = 'sm' }: { value: string; size?: 'xs' | 'sm' | 'md' }) {
   const { t } = useI18n();
+  const { state, copy } = useCopy(value);
+  const label = { idle: t('کپی', 'Copy'), copied: t('کپی شد', 'Copied'), failed: t('کپی نشد؛ دستی انتخاب کن', 'Not copied; select it by hand') }[state];
   return (
-    <CopyButton value={value} timeout={1500}>
-      {({ copied, copy }) => (
-        <Tooltip label={copied ? t('کپی شد', 'Copied') : t('کپی', 'Copy')}>
-          <ActionIcon size={size} color={copied ? 'teal' : 'gray'} onClick={copy} aria-label="copy">
-            {copied ? <IconCheck size={16} /> : <IconCopy size={16} />}
-          </ActionIcon>
-        </Tooltip>
-      )}
-    </CopyButton>
+    <Tooltip label={label}>
+      <ActionIcon size={size} color={{ idle: 'gray', copied: 'teal', failed: 'red' }[state]} onClick={copy} aria-label="copy">
+        {state === 'copied' ? <IconCheck size={16} /> : <IconCopy size={16} />}
+      </ActionIcon>
+    </Tooltip>
   );
 }
 
-export function CopyField({ label, value }: { label: string; value: string }) {
+/** A value to copy. full shows all of it, selectable, with a large button: for secrets shown once. */
+export function CopyField({ label, value, full }: { label: string; value: string; full?: boolean }) {
+  const { t } = useI18n();
+  const { state, copy } = useCopy(value);
   return (
     <div>
       {label && (
@@ -153,14 +169,38 @@ export function CopyField({ label, value }: { label: string; value: string }) {
         gap={6}
         wrap="nowrap"
         px="sm"
-        py={6}
+        py={full ? 'sm' : 6}
         style={{ border: '1px solid var(--asp-border)', borderRadius: 10, background: 'var(--asp-muted-bg)' }}
       >
-        <Text className="mono" size="xs" style={{ flex: 1, overflow: 'hidden', textOverflow: 'ellipsis', whiteSpace: 'nowrap' }}>
+        <Text
+          className="mono"
+          size={full ? 'sm' : 'xs'}
+          style={
+            full
+              ? { flex: 1, minWidth: 0, overflowWrap: 'anywhere', whiteSpace: 'pre-wrap', userSelect: 'all' }
+              : { flex: 1, overflow: 'hidden', textOverflow: 'ellipsis', whiteSpace: 'nowrap' }
+          }
+        >
           {value}
         </Text>
-        <Copy value={value} />
+        {!full && <Copy value={value} />}
       </Group>
+      {full && (
+        <Button
+          fullWidth
+          mt="sm"
+          variant={state === 'idle' ? 'gradient' : 'light'}
+          color={state === 'failed' ? 'red' : 'teal'}
+          leftSection={state === 'copied' ? <IconCheck size={17} /> : <IconCopy size={17} />}
+          onClick={copy}
+        >
+          {state === 'copied'
+            ? t('کپی شد', 'Copied')
+            : state === 'failed'
+              ? t('مرورگر اجازه نداد؛ متن بالا را انتخاب و کپی کن', 'The browser refused; select the text above and copy it')
+              : t('کپی', 'Copy')}
+        </Button>
+      )}
     </div>
   );
 }

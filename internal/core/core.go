@@ -74,6 +74,20 @@ type Actor struct {
 	TokenID   int64
 }
 
+// RequireOwnerSession allows only an owner who is signed in to the panel.
+// API tokens are refused even when an owner made them: what this guards
+// (backups with the panel's secret key, restores, replacing the program)
+// would hand the whole server to whoever finds a bot's token.
+func (a *Actor) RequireOwnerSession() error {
+	if !a.Owner {
+		return errForbidden("only the owner may do this")
+	}
+	if a.Via == "token" {
+		return errForbidden("API tokens may not do this; sign in to the panel")
+	}
+	return nil
+}
+
 // Scope returns the scope the actor has for a permission.
 func (a *Actor) Scope(p policy.Permission) policy.Scope { return a.Perms.Scope(p) }
 

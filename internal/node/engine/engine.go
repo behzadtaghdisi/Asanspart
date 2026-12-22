@@ -12,6 +12,7 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"log/slog"
 	"math"
 	"net/netip"
 	"slices"
@@ -337,6 +338,7 @@ func (e *Engine) restart(base []byte, inbounds []xrayconf.Inbound, desired map[s
 		old.Close() //nolint:errcheck
 		e.inst = nil
 	}
+	freeTuns() // Xray leaves its TUN interfaces behind
 	inst, err := core.New(cfg)
 	if err == nil {
 		err = inst.Start()
@@ -364,15 +366,20 @@ func (e *Engine) startFrom(full []byte) {
 		return
 	}
 	guard.Install(cfg, e.guard)
+	freeTuns() // the start that failed may have made some
 	inst, err := core.New(cfg)
 	if err != nil {
+		slog.Error("the previous Xray config does not start either", "error", err)
 		return
 	}
-	if inst.Start() == nil {
-		e.inst = inst
-		e.setDispatcher()
-		routeOpenVPN(e.ovpnRoutes)
+	if err := inst.Start(); err != nil {
+		inst.Close() //nolint:errcheck
+		slog.Error("the previous Xray config does not start either", "error", err)
+		return
 	}
+	e.inst = inst
+	e.setDispatcher()
+	routeOpenVPN(e.ovpnRoutes)
 }
 
 func sortedValues(m map[string]string) []string {
@@ -696,6 +703,7 @@ func (e *Engine) Close() error {
 	if e.vpn != nil {
 		e.vpn.Close()
 	}
+	freeTuns()
 	if len(e.ovpnRoutes) > 0 {
 		routeOpenVPN(nil) // the routing rules point at interfaces that are gone
 		e.ovpnRoutes = nil

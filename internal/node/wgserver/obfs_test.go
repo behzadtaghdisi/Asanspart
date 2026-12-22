@@ -126,6 +126,14 @@ func TestObfsHandshake(t *testing.T) {
 			t.Fatal("initiation to an unknown client was sent")
 		}
 
+		// A full packet at the usual MTU: 1420 bytes and WireGuard's 32,
+		// not a multiple of 16.
+		full := make([]byte, 1420+32)
+		binary.LittleEndian.PutUint32(full, o.H4)
+		if n := b.unwrap(full, ep); n != len(full) || header(full) != wgData {
+			t.Fatal("full-size data from the client dropped")
+		}
+
 		// Data both ways.
 		data := make([]byte, 96)
 		rand.Read(data) //nolint:errcheck

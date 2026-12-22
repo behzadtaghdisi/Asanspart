@@ -14,39 +14,40 @@ interface AccentDef {
   dark: Record<string, string>;
 }
 
-const ink: MantineColorsTuple = ['#e9ebe7', '#bcc0b8', '#8f948b', '#656a62', '#3e433d', '#272b27', '#171a18', '#0f1211', '#0b0d0c', '#060707'];
+const ink: MantineColorsTuple = ['#ebebe6', '#bebeb8', '#92928d', '#676765', '#40403f', '#2a2a2b', '#1a1a1c', '#121214', '#0d0d0f', '#070708'];
 const warmInk: MantineColorsTuple = ['#ece9e3', '#c2bdb2', '#958f84', '#6a645a', '#433e36', '#2b2721', '#1b1814', '#12100d', '#0d0b09', '#070605'];
 const coolInk: MantineColorsTuple = ['#e7eaee', '#b9bfc8', '#8b939f', '#606874', '#3b424c', '#252a31', '#161a1f', '#0e1115', '#0a0c0f', '#050608'];
 
 export const ACCENTS: Record<Accent, AccentDef> = {
+  // The logo's own yellow-lime (#eafa03), a little darker, on its near-black.
   lime: {
-    brand: ['#f8fee6', '#effcc7', '#e0f994', '#cff45c', '#c1ef33', '#b7ec1c', '#b1ea0b', '#99cf00', '#86b800', '#709e00'],
+    brand: ['#fcffe0', '#f7ffb8', '#eef58c', '#e2ee44', '#d2e000', '#bfcc00', '#a9b500', '#919c00', '#757d00', '#5c6200'],
     ink,
-    second: 'teal.4',
+    second: 'brand.6',
     shade: { light: 8, dark: 4 },
     light: {
-      '--mantine-color-body': '#f4f5ef',
-      '--asp-glow-a': 'rgba(160, 205, 20, 0.20)',
-      '--asp-glow-b': 'rgba(45, 212, 191, 0.14)',
-      '--asp-nav-active': 'rgba(150, 200, 0, 0.14)',
-      '--asp-accent-text': '#5c7d00',
-      '--asp-on-accent': '#0b0e05',
+      '--mantine-color-body': '#f5f5ee',
+      '--asp-glow-a': 'rgba(200, 212, 0, 0.22)',
+      '--asp-glow-b': 'rgba(150, 140, 0, 0.12)',
+      '--asp-nav-active': 'rgba(190, 202, 0, 0.18)',
+      '--asp-accent-text': '#5c6200',
+      '--asp-on-accent': '#111300',
       '--asp-surface': 'rgba(255, 255, 255, 0.84)',
       '--asp-surface-strong': '#ffffff',
-      '--asp-border': 'rgba(24, 30, 10, 0.09)',
-      '--asp-muted-bg': 'rgba(24, 30, 10, 0.035)',
-      '--asp-track': 'rgba(24, 30, 10, 0.08)',
-      '--asp-grid': 'rgba(24, 30, 10, 0.13)',
+      '--asp-border': 'rgba(28, 28, 12, 0.09)',
+      '--asp-muted-bg': 'rgba(28, 28, 12, 0.035)',
+      '--asp-track': 'rgba(28, 28, 12, 0.08)',
+      '--asp-grid': 'rgba(28, 28, 12, 0.13)',
     },
     dark: {
-      '--mantine-color-body': '#070908',
-      '--asp-glow-a': 'rgba(120, 150, 10, 0.30)',
-      '--asp-glow-b': 'rgba(20, 184, 166, 0.12)',
-      '--asp-nav-active': 'rgba(193, 239, 51, 0.10)',
-      '--asp-accent-text': '#c1ef33',
-      '--asp-on-accent': '#0b0e05',
-      '--asp-surface': 'rgba(17, 20, 18, 0.72)',
-      '--asp-surface-strong': '#111412',
+      '--mantine-color-body': '#09090b',
+      '--asp-glow-a': 'rgba(140, 146, 0, 0.24)',
+      '--asp-glow-b': 'rgba(110, 100, 0, 0.18)',
+      '--asp-nav-active': 'rgba(210, 224, 0, 0.10)',
+      '--asp-accent-text': '#d2e000',
+      '--asp-on-accent': '#111300',
+      '--asp-surface': 'rgba(19, 19, 22, 0.74)',
+      '--asp-surface-strong': '#131316',
       '--asp-border': 'rgba(255, 255, 255, 0.08)',
       '--asp-muted-bg': 'rgba(255, 255, 255, 0.03)',
       '--asp-track': 'rgba(255, 255, 255, 0.08)',

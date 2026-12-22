@@ -116,8 +116,26 @@ func TestWGObfsHint(t *testing.T) {
 		t.Fatal("same handshake sizes accepted")
 	}
 	conf := WireGuardConf("priv", "10.0.0.2/32", "pub", "1.2.3.4:51820", 0, nil, o)
-	if !strings.Contains(conf, "MTU = 1420\nJc = 4\n") || !strings.Contains(conf, "\n\n[Peer]") {
+	if !strings.Contains(conf, "MTU = 1280\nJc = 4\n") || !strings.Contains(conf, "\n\n[Peer]") {
 		t.Fatalf("conf:\n%s", conf)
+	}
+}
+
+// AmneziaWG apps refuse a file with more than 1000 bytes in one tag.
+func TestSplitRandomTags(t *testing.T) {
+	for _, c := range [][2]string{
+		{"<b 0xc3><r 8><b 0x00><r 1232>", "<b 0xc3><r 8><b 0x00><r 1000><r 232>"},
+		{"<r 1000>", "<r 1000>"},
+		{"<rc 2500>", "<rc 1000><rc 1000><rc 500>"},
+		{"<b 0x1232>", "<b 0x1232>"},
+	} {
+		if got := splitRandomTags(c[0]); got != c[1] {
+			t.Errorf("%s: got %s, want %s", c[0], got, c[1])
+		}
+	}
+	o := &WGObfs{Enabled: true, I: [5]string{"<r 1232>"}}
+	if s := o.ClientLines(); !strings.Contains(s, "I1 = <r 1000><r 232>\n") {
+		t.Errorf("client lines %q", s)
 	}
 }
 

@@ -262,6 +262,30 @@ func TestBearerTokenAndTwoFactor(t *testing.T) {
 	if items := body["items"].([]any); items[0].(map[string]any)["engine"] != "xray" {
 		t.Fatalf("parse %v", items)
 	}
+	// Bots write the header in different ways.
+	for name, set := range map[string]func(http.Header){
+		"lower case": func(h http.Header) { h.Set("Authorization", "bearer "+bot.token) },
+		"bare token": func(h http.Header) { h.Set("Authorization", bot.token) },
+		"api key":    func(h http.Header) { h.Set("X-API-Key", bot.token) },
+	} {
+		req, _ := http.NewRequest("GET", ts.srv.URL+base+"/api/users", nil)
+		set(req.Header)
+		res, err := http.DefaultClient.Do(req)
+		if err != nil {
+			t.Fatal(err)
+		}
+		res.Body.Close()
+		if res.StatusCode != http.StatusOK {
+			t.Fatalf("%s: %d", name, res.StatusCode)
+		}
+	}
+	// Not even an owner's token gets the whole panel or its server.
+	for _, p := range []string{"GET /api/system/backup", "POST /api/system/restore?confirm=replace-everything", "POST /api/system/update",
+		"POST /api/system/update/upload", "POST /api/system/restart"} {
+		method, path, _ := strings.Cut(p, " ")
+		status, body = bot.do(method, base+path, map[string]any{}, false)
+		expect(t, status, body, http.StatusForbidden, "forbidden")
+	}
 	bad := &client{ts: ts, http: &http.Client{}, token: "asp_nope"}
 	status, body = bad.do("GET", base+"/api/users", nil, false)
 	expect(t, status, body, http.StatusUnauthorized, "token_invalid")
@@ -293,6 +317,31 @@ func TestBearerTokenAndTwoFactor(t *testing.T) {
 	if n := len(body["items"].([]any)); n != 2 {
 		t.Fatalf("sessions %d", n)
 	}
+}
+
+func TestTokensCannotMakeOwners(t *testing.T) {
+	ts := newTestServer(t)
+	c := ts.client()
+	c.login("owner", "owner-password-1")
+	status, body := c.do("POST", base+"/api/account/tokens", map[string]any{"name": "bot"}, true)
+	expect(t, status, body, http.StatusCreated, "")
+	bot := &client{ts: ts, http: &http.Client{}, token: body["token"].(string)}
+	status, body = bot.do("POST", base+"/api/admins", map[string]any{"username": "second", "password": "second-password-1", "isOwner": true}, false)
+	expect(t, status, body, http.StatusForbidden, "forbidden")
+}
+
+func TestOwnPasswordGuessesAreLimited(t *testing.T) {
+	ts := newTestServer(t)
+	c := ts.client()
+	c.login("owner", "owner-password-1")
+	change := map[string]any{"currentPassword": "wrong-password-1", "newPassword": "another-password-1"}
+	for i := 0; i < 5; i++ {
+		status, body := c.do("POST", base+"/api/account/password", change, true)
+		expect(t, status, body, http.StatusBadRequest, "wrong_password")
+	}
+	change["currentPassword"] = "owner-password-1"
+	status, body := c.do("POST", base+"/api/account/password", change, true)
+	expect(t, status, body, http.StatusTooManyRequests, "locked")
 }
 
 func TestNodesAndSubscriptionOverHTTP(t *testing.T) {

@@ -6,7 +6,8 @@ import { useState } from 'react';
 import { CopyField, PageHeader } from '../components/ui';
 import { BASE, del, get, post } from '../lib/api';
 import { useMe } from '../lib/auth';
-import { fieldError } from '../lib/errors';
+import { digits } from '../lib/copy';
+import { errorText, fieldError } from '../lib/errors';
 import { useI18n } from '../lib/i18n';
 import { useAction } from '../lib/queries';
 import type { ApiToken, Permissions } from '../lib/types';
@@ -290,7 +291,7 @@ export default function Bot() {
                   )
                 : preset === 'read'
                   ? t('فقط دیدن کاربرها و پلن‌ها؛ برای ربات پشتیبانی و اطلاع‌رسانی.', 'Only viewing users and plans; for support and notice bots.')
-                  : t('همه‌ی دسترسی‌های حساب تو. فقط اگر واقعاً لازم است.', 'Every right your account has. Only if really needed.')}
+                  : t('همه‌ی دسترسی‌های حساب تو، جز بکاپ، به‌روزرسانی و ری‌استارت پنل. فقط اگر واقعاً لازم است.', 'Every right your account has, except backup, update and restart of the panel. Only if really needed.')}
             </Text>
           </div>
           <SimpleGrid cols={{ base: 1, sm: 2 }}>
@@ -306,12 +307,12 @@ export default function Bot() {
               label={t('اعتبار (روز)', 'Valid for (days)')}
               description={t('خالی = بدون انقضا', 'empty = no expiry')}
               value={days}
-              onChange={(e) => setDays(e.currentTarget.value.replace(/\D/g, ''))}
+              onChange={(e) => setDays(digits(e.currentTarget.value))}
             />
           </SimpleGrid>
-          {add.error != null && !fieldError(add.error, 'name', i) && (
+          {add.error != null && !fieldError(add.error, 'name', i) && !fieldError(add.error, 'allowedIps', i) && (
             <Alert color="red" variant="light">
-              {String((add.error as Error).message)}
+              {errorText(add.error, i)}
             </Alert>
           )}
           <Button variant="gradient" disabled={!name.trim()} loading={add.isPending} onClick={() => add.mutate(undefined)}>
@@ -324,7 +325,7 @@ export default function Bot() {
           <Alert color="orange" variant="light">
             {t('توکن را همین حالا کپی کن؛ دوباره نمایش داده نمی‌شود.', 'Copy the token now; it is not shown again.')}
           </Alert>
-          <CopyField label={t('توکن', 'Token')} value={secret ?? ''} />
+          <CopyField label={t('توکن', 'Token')} value={secret ?? ''} full />
         </Stack>
       </Modal>
     </>

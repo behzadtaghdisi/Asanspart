@@ -21,7 +21,6 @@ import { Spotlight, spotlight, type SpotlightActionData } from '@mantine/spotlig
 import '@mantine/spotlight/styles.css';
 import {
   IconAffiliate,
-  IconBolt,
   IconBook2,
   IconDatabaseExport,
   IconBrandTelegram,
@@ -69,25 +68,20 @@ interface Item {
 }
 
 export function Brand() {
-  // Signed in, the account's own (or its reseller's) brand shows.
+  // The logo alone; a name shows only when the account (or its reseller) set one.
   const brand = useMe().data?.branding;
   return (
     <Group gap={10} wrap="nowrap">
       {brand?.logo ? (
         <img src={brand.logo} alt="" className="brand-logo" />
       ) : (
-        <div className="brand-mark">
-          <IconBolt size={20} stroke={2.4} />
-        </div>
+        <img src="logo.png" alt="" className="brand-logo" />
       )}
-      <div>
-        <Text fw={800} fz={17} lh={1} style={{ letterSpacing: '-0.01em' }}>
-          {brand?.name || 'Asanspart'}
+      {brand?.name && (
+        <Text fw={800} fz={17} lh={1.2} lineClamp={1} style={{ letterSpacing: '-0.01em' }}>
+          {brand.name}
         </Text>
-        <Text fz={10.5} c="dimmed" lh={1.4} fw={600} style={{ letterSpacing: '.08em' }}>
-          CONTROL PANEL
-        </Text>
-      </div>
+      )}
     </Group>
   );
 }
@@ -114,7 +108,7 @@ export function ThemeLangSwitch() {
 }
 
 const SWATCHES: { key: Accent; fa: string; en: string; color: string }[] = [
-  { key: 'lime', fa: 'لیمویی', en: 'Lime', color: '#c1ef33' },
+  { key: 'lime', fa: 'لیمویی', en: 'Lime', color: '#d2e000' },
   { key: 'sand', fa: 'شنی', en: 'Sand', color: '#fcc02a' },
   { key: 'ocean', fa: 'اقیانوسی', en: 'Ocean', color: '#3bc9db' },
   { key: 'violet', fa: 'بنفش', en: 'Violet', color: '#9775fa' },
@@ -388,6 +382,7 @@ export function Layout({ children }: { children: ReactNode }) {
   const sections = useNavItems();
   const { setColorScheme } = useMantineColorScheme();
   const scheme = useComputedColorScheme('dark');
+  const { accent, setAccent } = useAccent();
   useEffect(close, [loc.pathname, close]);
 
   const pool = me.account.pool;
@@ -433,7 +428,7 @@ export function Layout({ children }: { children: ReactNode }) {
               <Menu.Target>
                 <UnstyledButton px={6} py={4} style={{ borderRadius: 12 }}>
                   <Group gap={8} wrap="nowrap">
-                    <Avatar size={34} radius="xl" variant="gradient" gradient={{ from: 'brand.4', to: 'teal.4', deg: 135 }}>
+                    <Avatar size={34} radius="xl" variant="gradient" gradient={{ from: 'brand.4', to: 'brand.6', deg: 135 }}>
                       {me.account.username.slice(0, 2).toUpperCase()}
                     </Avatar>
                     <Box visibleFrom="sm">
@@ -462,6 +457,24 @@ export function Layout({ children }: { children: ReactNode }) {
                 >
                   {scheme === 'dark' ? t('حالت روشن', 'Light mode') : t('حالت تیره', 'Dark mode')}
                 </Menu.Item>
+                <Box hiddenFrom="sm">
+                  <Menu.Label>{t('رنگ تم', 'Theme color')}</Menu.Label>
+                  <Group gap={6} px="sm" pb="xs" wrap="nowrap" role="radiogroup" aria-label={t('رنگ تم', 'Theme color')}>
+                    {SWATCHES.map((s) => (
+                      <UnstyledButton
+                        key={s.key}
+                        className="swatch-pick"
+                        role="radio"
+                        aria-checked={accent === s.key}
+                        aria-label={i.lang === 'fa' ? s.fa : s.en}
+                        style={{ background: s.color }}
+                        onClick={() => setAccent(s.key)}
+                      >
+                        {accent === s.key && <IconCheck size={20} stroke={3} />}
+                      </UnstyledButton>
+                    ))}
+                  </Group>
+                </Box>
                 <Menu.Divider />
                 <Menu.Item color="red" leftSection={<IconLogout size={16} />} onClick={logout}>
                   {t('خروج', 'Sign out')}
@@ -514,7 +527,7 @@ export function Layout({ children }: { children: ReactNode }) {
                 className="usage-fill"
                 style={{
                   width: `${Math.min(100, (pool.usedBytes / pool.totalBytes) * 100)}%`,
-                  background: 'linear-gradient(90deg, var(--mantine-color-brand-4), var(--mantine-color-teal-4))',
+                  background: 'linear-gradient(90deg, var(--mantine-color-brand-4), var(--asp-second))',
                 }}
               />
             </div>

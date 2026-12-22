@@ -107,8 +107,8 @@ func (s *Server) coreRoutes() {
 	// The program itself, for a panel server that cannot download it: the
 	// updater installs it like a download.
 	m.HandleFunc("POST /api/system/update/upload", s.authed(func(r *http.Request, a *core.Actor) (any, error) {
-		if !a.Owner {
-			return nil, core.Forbidden("only the owner may update the panel")
+		if err := a.RequireOwnerSession(); err != nil {
+			return nil, err
 		}
 		target := r.URL.Query().Get("target")
 		if target == "" {

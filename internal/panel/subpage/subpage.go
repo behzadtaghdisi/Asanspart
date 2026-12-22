@@ -8,6 +8,7 @@ import (
 	"crypto/rand"
 	"embed"
 	"encoding/base64"
+	"encoding/json"
 	"fmt"
 	"html/template"
 	"net/http"
@@ -20,10 +21,20 @@ import (
 	"github.com/behzadtaghdisi/asanspart/internal/jalali"
 )
 
-//go:embed page.html vazirmatn-arabic.woff2 vazirmatn-latin.woff2
+//go:embed page.html icon.png vazirmatn-arabic.woff2 vazirmatn-latin.woff2
 var files embed.FS
 
 var tmpl = template.Must(template.New("page.html").ParseFS(files, "page.html"))
+
+// defaultLogo is the panel's logo as a data: URL: the page loads nothing but
+// its font. It is also the page's icon in tabs and on home screens.
+var defaultLogo = func() template.URL {
+	b, err := files.ReadFile("icon.png")
+	if err != nil {
+		panic(err)
+	}
+	return template.URL("data:image/png;base64," + base64.StdEncoding.EncodeToString(b)) //nolint:gosec // our own file
+}()
 
 // FontPath is where the page's font is served, next to the subscriptions.
 const FontPath = "/_asp/font/"
@@ -44,7 +55,9 @@ func Font(w http.ResponseWriter, r *http.Request) {
 
 // Data is what the page shows.
 type Data struct {
-	Lang       string // "fa" or "en"
+	Lang string // "fa" or "en"
+	// Title names the subscription in the apps it is added to. The page
+	// itself shows only the logo.
 	Title      string
 	Username   string
 	Status     string // active, on_hold, limited, expired, disabled
@@ -61,8 +74,8 @@ type Data struct {
 	WebPageURL string
 	// Daily is the user's traffic per day, oldest first, for the chart.
 	Daily []Day
-	// BrandName and BrandLogo (a data: URL) are the user's reseller's brand.
-	BrandName string
+	// BrandLogo (a data: URL) is the logo of the user's reseller, shown in
+	// place of the panel's.
 	BrandLogo string
 	// Files are WireGuard and OpenVPN config files to download.
 	Files []File
@@ -71,7 +84,7 @@ type Data struct {
 // File is a config file the page offers for download.
 type File struct {
 	Name     string
-	Kind     string // wireguard or openvpn
+	Kind     string // wireguard, amneziawg or openvpn
 	URL      string // where it downloads from
 	Content  string // shown as a QR code for WireGuard apps
 	Username string // OpenVPN sign-in
@@ -91,9 +104,108 @@ type Day struct {
 }
 
 type link struct {
-	Name  string
-	Proto string
-	URL   string
+	Name string
+	URL  string
+}
+
+// group is one category of configs. The visitor picks one and sees only its
+// configs.
+type group struct {
+	Key   string
+	Label string
+	Count string
+	Hint  string // key of the text on how to use its files
+	Items []link
+	Files []fileItem
+}
+
+// categories are the groups in the order the page lists them.
+var categories = []struct{ key, label string }{
+	{"vless", "VLESS"},
+	{"vmess", "VMess"},
+	{"trojan", "Trojan"},
+	{"ss", "Shadowsocks"},
+	{"hysteria2", "Hysteria2"},
+	{"hysteria", "Hysteria"},
+	{"tuic", "TUIC"},
+	{"anytls", "AnyTLS"},
+	{"naive", "Naive"},
+	{"wireguard", "WireGuard"},
+	{"amneziawg", "AmneziaWG"},
+	{"openvpn", "OpenVPN"},
+	{"other", "SOCKS / HTTP"},
+}
+
+// category returns the group key of a link's scheme or a file's kind.
+func category(scheme string) string {
+	scheme = strings.ToLower(scheme)
+	switch {
+	case scheme == "hy2":
+		return "hysteria2"
+	case scheme == "wg":
+		return "wireguard"
+	case strings.HasPrefix(scheme, "naive"):
+		return "naive"
+	}
+	for _, c := range categories {
+		if c.key == scheme {
+			return scheme
+		}
+	}
+	return "other"
+}
+
+// linkName is the name a link carries: after the #, or for vmess inside its
+// JSON.
+func linkName(l string) string {
+	if raw, ok := strings.CutPrefix(l, "vmess://"); ok {
+		var j struct {
+			PS string `json:"ps"`
+		}
+		if b, err := base64.StdEncoding.DecodeString(raw); err == nil && json.Unmarshal(b, &j) == nil && j.PS != "" {
+			return j.PS
+		}
+	}
+	if i := strings.LastIndex(l, "#"); i >= 0 {
+		if n, err := url.QueryUnescape(l[i+1:]); err == nil && n != "" {
+			return n
+		}
+	}
+	return l
+}
+
+// groups sorts the links and files into categories; empty ones are left out.
+func (v *view) groups() {
+	byKey := map[string]*group{}
+	at := func(key string) *group {
+		if byKey[key] == nil {
+			byKey[key] = &group{Key: key, Hint: "hint_" + key}
+		}
+		return byKey[key]
+	}
+	for _, l := range v.Links {
+		scheme, _, _ := strings.Cut(l, "://")
+		g := at(category(scheme))
+		g.Items = append(g.Items, link{Name: linkName(l), URL: l})
+	}
+	for _, f := range v.Data.Files {
+		it := fileItem{File: f}
+		if f.Kind != "openvpn" {
+			if code, err := qr.Encode(f.Content, qr.M); err == nil {
+				code.Scale = 6
+				it.QR = template.URL("data:image/png;base64," + base64.StdEncoding.EncodeToString(code.PNG()))
+			}
+		}
+		g := at(category(f.Kind))
+		g.Files = append(g.Files, it)
+	}
+	for _, c := range categories {
+		if g := byKey[c.key]; g != nil {
+			g.Label = c.label
+			g.Count = v.num(fmt.Sprint(len(g.Items) + len(g.Files)))
+			v.Groups = append(v.Groups, *g)
+		}
+	}
 }
 
 type app struct {
@@ -120,8 +232,7 @@ type view struct {
 	Expire      string
 	Left        string
 	QR          template.URL
-	Items       []link
-	FileItems   []fileItem
+	Groups      []group
 	Platforms   []platform
 	NoteLines   []string
 	Nonce       string
@@ -139,9 +250,11 @@ var texts = map[string]map[string]string{
 		"add": "افزودن", "download": "دانلود", "scan": "با برنامه اسکن کنید", "support": "پشتیبانی", "site": "وب‌سایت",
 		"hold": "مدت از اولین اتصال شروع می‌شود", "days": "روز", "left": "مانده", "ended": "تمام شده",
 		"active": "فعال", "on_hold": "در انتظار اولین اتصال", "limited": "حجم تمام شده", "expired": "منقضی شده", "disabled": "غیرفعال",
-		"files": "فایل‌های VPN", "user": "نام کاربری", "pass": "رمز", "showQR": "نمایش QR",
-		"filesHint": "فایل را دانلود کن و در برنامه‌ی WireGuard، AmneziaWG (برای فایل‌های AmneziaWG) یا OpenVPN Connect وارد کن.",
-		"link":      "لینک اشتراک", "copyConfig": "کپی", "chart": "مصرف روزانه", "total": "مجموع", "down": "دانلود", "up": "آپلود",
+		"pick": "نوع اتصال را انتخاب کن تا کانفیگ‌هایش را ببینی.", "user": "نام کاربری", "pass": "رمز", "showQR": "نمایش QR",
+		"hint_wireguard": "فایل را دانلود کن و در برنامه‌ی WireGuard وارد کن، یا QR را با آن اسکن کن.",
+		"hint_amneziawg": "فایل را دانلود کن و در برنامه‌ی AmneziaWG یا AmneziaVPN وارد کن. برنامه‌ی معمولی WireGuard این فایل را نمی‌خواند.",
+		"hint_openvpn":   "فایل را دانلود کن و در برنامه‌ی OpenVPN Connect وارد کن؛ نام کاربری و رمز همین‌جاست.",
+		"link":           "لینک اشتراک", "copyConfig": "کپی", "chart": "مصرف روزانه", "total": "مجموع", "down": "دانلود", "up": "آپلود",
 	},
 	"en": {
 		"usage": "Usage", "of": "of", "unlimited": "unlimited", "expiry": "Expires", "never": "No expiry",
@@ -149,9 +262,11 @@ var texts = map[string]map[string]string{
 		"add": "Add", "download": "Download", "scan": "Scan with your app", "support": "Support", "site": "Website",
 		"hold": "The time starts at your first connection", "days": "days", "left": "left", "ended": "ended",
 		"active": "Active", "on_hold": "Waiting for first use", "limited": "Traffic used up", "expired": "Expired", "disabled": "Disabled",
-		"files": "VPN files", "user": "Username", "pass": "Password", "showQR": "Show QR",
-		"filesHint": "Download the file and import it into WireGuard, AmneziaWG (for AmneziaWG files) or OpenVPN Connect.",
-		"link":      "Subscription link", "copyConfig": "Copy", "chart": "Daily usage", "total": "Total", "down": "Download", "up": "Upload",
+		"pick": "Pick a connection type to see its configs.", "user": "Username", "pass": "Password", "showQR": "Show QR",
+		"hint_wireguard": "Download the file and import it into the WireGuard app, or scan the QR code with it.",
+		"hint_amneziawg": "Download the file and import it into AmneziaWG or AmneziaVPN. The plain WireGuard app cannot read it.",
+		"hint_openvpn":   "Download the file and import it into OpenVPN Connect; the username and password are here.",
+		"link":           "Subscription link", "copyConfig": "Copy", "chart": "Daily usage", "total": "Total", "down": "Download", "up": "Upload",
 	},
 }
 
@@ -228,32 +343,14 @@ func Render(w http.ResponseWriter, d Data) error {
 		}
 	}
 	v.chart()
+	v.groups()
+	v.Logo = defaultLogo
 	if strings.HasPrefix(d.BrandLogo, "data:image/") {
 		v.Logo = template.URL(d.BrandLogo) //nolint:gosec // checked when it was saved
 	}
 	if code, err := qr.Encode(d.SubURL, qr.M); err == nil {
 		code.Scale = 8
 		v.QR = template.URL("data:image/png;base64," + base64.StdEncoding.EncodeToString(code.PNG()))
-	}
-	for _, f := range d.Files {
-		it := fileItem{File: f}
-		if f.Kind == "wireguard" || f.Kind == "amneziawg" {
-			if code, err := qr.Encode(f.Content, qr.M); err == nil {
-				code.Scale = 6
-				it.QR = template.URL("data:image/png;base64," + base64.StdEncoding.EncodeToString(code.PNG()))
-			}
-		}
-		v.FileItems = append(v.FileItems, it)
-	}
-	for _, l := range d.Links {
-		name := l
-		if i := strings.LastIndex(l, "#"); i >= 0 {
-			if n, err := url.QueryUnescape(l[i+1:]); err == nil {
-				name = n
-			}
-		}
-		proto, _, _ := strings.Cut(l, "://")
-		v.Items = append(v.Items, link{Name: name, Proto: proto, URL: l})
 	}
 	enc := url.QueryEscape(d.SubURL)
 	b64 := base64.StdEncoding.EncodeToString([]byte(d.SubURL))

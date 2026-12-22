@@ -3,6 +3,7 @@ package core
 import (
 	"context"
 	"errors"
+	"fmt"
 	"net/netip"
 	"strings"
 	"time"
@@ -297,14 +298,27 @@ func (s *Service) RevokeOtherSessions(ctx context.Context, a *Actor) error {
 	return audit(ctx, s.DB, a, "account.sessions.revoke", "session", nil, "all others", nil)
 }
 
+// checkOwnPassword asks for the actor's password again. Wrong ones are
+// counted like failed sign-ins, so a stolen session cannot be used to guess
+// the password.
 func (s *Service) checkOwnPassword(ctx context.Context, a *Actor, password string) error {
+	key := fmt.Sprintf("own-password:%d", a.ID)
+	fails, err := s.recentFailures(ctx, key)
+	if err != nil {
+		return err
+	}
+	if fails[key] >= maxUserFailures {
+		return errLocked
+	}
 	var hash string
 	if err := s.DB.QueryRow(ctx, "SELECT password_hash FROM admins WHERE id = $1", a.ID).Scan(&hash); err != nil {
 		return err
 	}
 	if ok, _ := auth.VerifyPassword(hash, password); !ok {
+		s.addFailure(ctx, key)
 		return errInvalid("password", "wrong_password", "your password is not correct")
 	}
+	s.DB.Exec(ctx, "DELETE FROM login_failures WHERE key = $1", key) //nolint:errcheck
 	return nil
 }
 
@@ -605,7 +619,7 @@ func (s *Service) AuthenticateToken(ctx context.Context, token, ip string) (*Act
 		return nil, errUnauthorized("token_expired", "this API token has expired")
 	}
 	if len(allowed) > 0 && !ipAllowed(ip, allowed) {
-		e := errUnauthorized("token_ip", "this API token is not allowed from your address")
+		e := errUnauthorized("token_ip", "this API token is not allowed from your address ("+ip+")")
 		e.Kind = KindForbidden
 		e.Params = map[string]any{"ip": ip}
 		return nil, e

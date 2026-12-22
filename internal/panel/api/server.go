@@ -25,6 +25,7 @@ import (
 	"strings"
 	"time"
 
+	"github.com/behzadtaghdisi/asanspart/internal/auth"
 	"github.com/behzadtaghdisi/asanspart/internal/buildinfo"
 	"github.com/behzadtaghdisi/asanspart/internal/core"
 )
@@ -49,7 +50,8 @@ type Options struct {
 	// SubPath is where subscription links live, outside the secret path:
 	// "/sub" gives /sub/TOKEN, "/" gives /TOKEN. Empty means "/sub".
 	SubPath string
-	// SubTitle is the profile name client apps show.
+	// SubTitle is the profile name client apps show; empty uses the user's
+	// name.
 	SubTitle string
 	// SubBaseURL is the address subscription links are built from. Empty uses
 	// the address the panel is opened at.
@@ -107,9 +109,6 @@ func New(svc *core.Service, opt Options) *Server {
 	}
 	if s.subPrefix != "/" {
 		s.subPrefix = strings.TrimSuffix(s.subPrefix, "/")
-	}
-	if s.opt.SubTitle == "" {
-		s.opt.SubTitle = "Asanspart"
 	}
 	s.routes()
 	return s
@@ -367,12 +366,11 @@ func (t *trackingWriter) Write(b []byte) (int, error) {
 
 func (s *Server) authenticate(r *http.Request) (*core.Actor, error) {
 	ip := s.clientIP(r)
-	if h := r.Header.Get("Authorization"); h != "" {
-		token, ok := strings.CutPrefix(h, "Bearer ")
-		if !ok {
+	if token, sent := apiToken(r); sent {
+		if token == "" {
 			return nil, &core.Error{Kind: core.KindUnauthorized, Code: "token_invalid", Message: `use "Authorization: Bearer <token>"`}
 		}
-		return s.svc.AuthenticateToken(r.Context(), strings.TrimSpace(token), ip)
+		return s.svc.AuthenticateToken(r.Context(), token, ip)
 	}
 	c, err := r.Cookie(SessionCookie)
 	if err != nil {
@@ -382,6 +380,28 @@ func (s *Server) authenticate(r *http.Request) (*core.Actor, error) {
 		return nil, err
 	}
 	return s.svc.Authenticate(r.Context(), c.Value, ip)
+}
+
+// apiToken reads the API token of a request. Bots send it in several ways:
+// "Authorization: Bearer asp_…" (the scheme in any case, as HTTP defines
+// it), the bare token, or the X-API-Key header. sent is true when the
+// request means to use a token; token is then empty if it is not readable.
+func apiToken(r *http.Request) (token string, sent bool) {
+	h := strings.TrimSpace(r.Header.Get("Authorization"))
+	if h == "" {
+		h = strings.TrimSpace(r.Header.Get("X-API-Key"))
+		return h, h != ""
+	}
+	if scheme, rest, ok := strings.Cut(h, " "); ok {
+		if strings.EqualFold(scheme, "Bearer") {
+			return strings.TrimSpace(rest), true
+		}
+		return "", true
+	}
+	if strings.HasPrefix(h, auth.APITokenPrefix) {
+		return h, true
+	}
+	return "", true
 }
 
 // checkCSRF requires requests that change something to echo the CSRF cookie

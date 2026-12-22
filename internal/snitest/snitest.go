@@ -438,7 +438,7 @@ func certNames(ctx context.Context, addr netip.Addr, port int) []string {
 		return nil
 	}
 	defer raw.Close()
-	raw.SetDeadline(time.Now().Add(3 * time.Second)) //nolint:errcheck
+	raw.SetDeadline(time.Now().Add(3 * time.Second))                                                                                     //nolint:errcheck
 	conn := tls.Client(raw, &tls.Config{InsecureSkipVerify: true, NextProtos: []string{"h2", "http/1.1"}, MinVersion: tls.VersionTLS13}) //nolint:gosec
 	if err := conn.HandshakeContext(ctx); err != nil {
 		return nil

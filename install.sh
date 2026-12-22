@@ -753,7 +753,9 @@ do_logs() {
 do_backup() {
   need_panel
   local out="${TARGET:-/root/asanspart-backup-$(date +%F-%H%M).json.gz}"
-  local tmp; tmp="$(mktemp -d)"; chmod 0777 "$tmp"
+  # The backup holds the panel's secret key: nobody else may read it here.
+  local tmp; tmp="$(mktemp -d)"; chmod 0700 "$tmp"
+  if id "$SERVICE_USER" >/dev/null 2>&1; then chown "$SERVICE_USER" "$tmp"; fi
   as_service "$BIN" panel backup -config "$PANEL_CONF" -out "$tmp/backup.json.gz"
   install -m 0600 "$tmp/backup.json.gz" "$out"
   rm -rf "$tmp"
@@ -769,8 +771,9 @@ do_restore() {
     ask "Everything in this panel is replaced by $f. Type yes" "no"
     [[ "$REPLY" == yes ]] || die "cancelled"
   fi
-  local tmp; tmp="$(mktemp -d)"; chmod 0755 "$tmp"
-  install -m 0644 "$f" "$tmp/backup"
+  local tmp; tmp="$(mktemp -d)"; chmod 0700 "$tmp"
+  install -m 0600 "$f" "$tmp/backup"
+  if id "$SERVICE_USER" >/dev/null 2>&1; then chown -R "$SERVICE_USER" "$tmp"; fi
   if systemd_ok; then systemctl stop asanspart 2>/dev/null || true; fi
   if ! as_service "$BIN" panel restore -config "$PANEL_CONF" -in "$tmp/backup" -yes; then
     rm -rf "$tmp"

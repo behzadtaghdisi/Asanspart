@@ -7,8 +7,11 @@ import (
 	"errors"
 	"fmt"
 	"io"
+	"net"
 	"net/http"
+	"net/netip"
 	"regexp"
+	"syscall"
 	"time"
 
 	"github.com/jackc/pgx/v5"
@@ -92,6 +95,35 @@ func (s *Service) PutAsset(ctx context.Context, a *Actor, name string, content [
 	return x, nil
 }
 
+// errPrivateAddress is why publicClient refuses to connect.
+var errPrivateAddress = errors.New("only the owner may download from a private or local address")
+
+// publicOnly refuses connections to this server and its private networks.
+// It sees the address after DNS, and again after every redirect.
+func publicOnly(_, address string, _ syscall.RawConn) error {
+	ap, err := netip.ParseAddrPort(address)
+	if err != nil {
+		return errPrivateAddress
+	}
+	ip := ap.Addr().Unmap()
+	if !ip.IsGlobalUnicast() || ip.IsPrivate() || sharedRange.Contains(ip) {
+		return errPrivateAddress
+	}
+	return nil
+}
+
+// sharedRange is carrier-grade NAT space, which some clouds use for their
+// internal services.
+var sharedRange = netip.MustParsePrefix("100.64.0.0/10")
+
+// publicClient downloads for accounts below the owner, who could otherwise
+// make the panel's server call its own services (SSRF).
+var publicClient = &http.Client{Transport: &http.Transport{
+	DialContext:         (&net.Dialer{Timeout: 15 * time.Second, Control: publicOnly}).DialContext,
+	TLSHandshakeTimeout: 15 * time.Second,
+	ForceAttemptHTTP2:   true,
+}}
+
 // FetchAsset downloads a file from a URL into the panel, for example the
 // latest geoip.dat from GitHub, so nodes that cannot reach it still get it.
 func (s *Service) FetchAsset(ctx context.Context, a *Actor, name, url string) (*Asset, error) {
@@ -107,7 +139,11 @@ func (s *Service) FetchAsset(ctx context.Context, a *Actor, name, url string) (*
 	if err != nil {
 		return nil, errInvalid("url", "invalid", err.Error())
 	}
-	res, err := http.DefaultClient.Do(req)
+	client := http.DefaultClient
+	if !a.Owner {
+		client = publicClient
+	}
+	res, err := client.Do(req)
 	if err != nil {
 		return nil, errInvalid("url", "unreachable", "download failed: "+err.Error())
 	}

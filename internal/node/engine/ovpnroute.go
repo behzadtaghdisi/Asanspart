@@ -10,6 +10,7 @@ import (
 	"os/exec"
 	"strconv"
 	"strings"
+	"time"
 
 	"github.com/behzadtaghdisi/asanspart/internal/xrayconf"
 )
@@ -35,7 +36,9 @@ type ovpnRoute struct {
 func ovpnTable(tag string) int { return 20000 + int(crc32.ChecksumIEEE([]byte(tag))%9000) }
 
 // ovpnDev is the TUN interface name of an inbound (at most 15 bytes).
-func ovpnDev(tag string) string { return fmt.Sprintf("aspv%08x", crc32.ChecksumIEEE([]byte(tag))) }
+func ovpnDev(tag string) string {
+	return fmt.Sprintf(tunPrefix+"%08x", crc32.ChecksumIEEE([]byte(tag)))
+}
 
 // tunAvailable reports whether this server can make TUN interfaces; without
 // them OpenVPN traffic goes straight out.
@@ -83,6 +86,42 @@ func ovpnTunInbound(tag string, r ovpnRoute) json.RawMessage {
 		"sniffing": map[string]any{"enabled": true, "destOverride": []string{"http", "tls", "quic"}, "routeOnly": true},
 	})
 	return b
+}
+
+// tunPrefix starts the name of every TUN interface made here.
+const tunPrefix = "aspv"
+
+// netClassDir lists the kernel's network interfaces; tests replace it.
+var netClassDir = "/sys/class/net"
+
+// freeTuns removes the TUN interfaces of an Xray that has stopped. Xray
+// never closes a TUN inbound (its handler has no Close, and core.New makes
+// the interface before Start), so the interface stays attached to this
+// process after Close and after a failed start. Making it again under the
+// same name then fails with "device or resource busy", and Xray does not
+// start at all. Deleting the interface also ends the old reader. Call it
+// only while no Xray of this engine runs.
+func freeTuns() {
+	for try := 0; try < 5; try++ {
+		left := 0
+		ents, err := os.ReadDir(netClassDir)
+		if err != nil {
+			return
+		}
+		for _, e := range ents {
+			if !strings.HasPrefix(e.Name(), tunPrefix) {
+				continue
+			}
+			if err := runIP("link", "del", "dev", e.Name()); err != nil {
+				left++
+				slog.Warn("free the OpenVPN TUN interface", "error", err)
+			}
+		}
+		if left == 0 {
+			return
+		}
+		time.Sleep(200 * time.Millisecond)
+	}
 }
 
 var runIP = func(args ...string) error {

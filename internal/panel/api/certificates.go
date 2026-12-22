@@ -115,8 +115,8 @@ func (s *Server) certificateRoutes() {
 	}))
 	// The panel exits and its service manager (systemd) starts it again.
 	m.HandleFunc("POST /api/system/restart", s.authed(func(r *http.Request, a *core.Actor) (any, error) {
-		if !a.Owner {
-			return nil, core.Forbidden("only the owner may restart the panel")
+		if err := a.RequireOwnerSession(); err != nil {
+			return nil, err
 		}
 		s.log.Info("restarting at the owner's request", "by", a.Username)
 		go func() {

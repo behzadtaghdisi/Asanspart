@@ -1,5 +1,5 @@
 import { Alert, Box, Button, Card, Group, PasswordInput, PinInput, Stack, Text, TextInput, Title } from '@mantine/core';
-import { IconAlertCircle, IconBolt, IconLock, IconShieldCheck, IconUser } from '@tabler/icons-react';
+import { IconAlertCircle, IconLock, IconShieldCheck, IconUser } from '@tabler/icons-react';
 import { useQueryClient } from '@tanstack/react-query';
 import { useState, type FormEvent } from 'react';
 import { Brand, ThemeLangSwitch } from '../components/Layout';
@@ -79,11 +79,7 @@ export function Login() {
             </span>
           </div>
           <div className="login-logo">
-            <div className="brand-mark brand-mark-xl">
-              <IconBolt size={64} stroke={2.2} />
-            </div>
-            <div className="login-word">Asanspart</div>
-            <div className="login-sub">CONTROL PANEL</div>
+            <img src="logo.png" alt="" className="brand-logo-xl" />
           </div>
         </div>
         <div className="login-form">

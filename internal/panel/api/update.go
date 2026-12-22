@@ -99,8 +99,8 @@ func (s *Server) updateRoutes() {
 		return info, nil
 	}))
 	m.HandleFunc("POST /api/system/update", s.authed(func(r *http.Request, a *core.Actor) (any, error) {
-		if !a.Owner {
-			return nil, core.Forbidden("only the owner may update the panel")
+		if err := a.RequireOwnerSession(); err != nil {
+			return nil, err
 		}
 		var in struct {
 			// Target is "panel" (this server) or "both" (also a node
