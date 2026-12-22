@@ -83,3 +83,23 @@ func TestAdmit(t *testing.T) {
 		t.Fatalf("ticket %+v %v", tc, err)
 	}
 }
+
+// TestSpeedBySource checks the speed limit of OpenVPN users, whose traffic
+// reaches Xray from their tunnel address without a user.
+func TestSpeedBySource(t *testing.T) {
+	g := New()
+	g.SetLimits(map[string]Limit{"slow": {SpeedDown: 1 << 20}, "free": {}})
+	g.SetSources("ovpn", map[string]string{"10.8.0.2": "slow", "10.8.0.3": "free"})
+	tk := g.speedTicket("ovpn", "10.8.0.2")
+	if tk == nil || tk.down == nil || tk.counted || !tk.noSplice {
+		t.Fatalf("ticket %+v", tk)
+	}
+	tk.release()
+	if g.speedTicket("ovpn", "10.8.0.3") != nil || g.speedTicket("ovpn", "10.8.0.9") != nil || g.speedTicket("other", "10.8.0.2") != nil {
+		t.Fatal("a ticket without a speed limit")
+	}
+	g.SetSources("ovpn", nil)
+	if g.speedTicket("ovpn", "10.8.0.2") != nil {
+		t.Fatal("sources not forgotten")
+	}
+}

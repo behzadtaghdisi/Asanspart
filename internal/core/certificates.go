@@ -50,7 +50,8 @@ type CertificateInput struct {
 	// NodeID serves the HTTP challenge from a node instead of the panel.
 	NodeID *int64 `json:"nodeId"`
 	Email  string `json:"email"`
-	// Token is a Cloudflare API token for the DNS method.
+	// Token is a Cloudflare API token (dns-cloudflare) or an ArvanCloud API
+	// key (dns-arvan) for the DNS methods.
 	Token string `json:"token"`
 	// CertPEM and KeyPEM are for an uploaded certificate.
 	CertPEM   string `json:"certPem"`
@@ -222,8 +223,11 @@ func (s *Service) CreateCertificate(ctx context.Context, a *Actor, in Certificat
 	issuer, status := "", "pending"
 	switch in.Method {
 	case "http":
-	case "dns-cloudflare":
+	case "dns-cloudflare", "dns-arvan":
 		if strings.TrimSpace(in.Token) == "" {
+			if in.Method == "dns-arvan" {
+				return nil, errInvalid("token", "required", "an ArvanCloud API key is needed")
+			}
 			return nil, errInvalid("token", "required", "a Cloudflare API token is needed")
 		}
 		sealed := s.Box.Seal(strings.TrimSpace(in.Token))
@@ -248,7 +252,7 @@ func (s *Service) CreateCertificate(ctx context.Context, a *Actor, in Certificat
 		info, _ := certs.Inspect(c, k)
 		certPEM, keyPEM, notAfter, issuer, status, autoRenew = &c, &k, &info.NotAfter, "self-signed", "valid", false
 	default:
-		return nil, errInvalid("method", "invalid", "choose http, dns-cloudflare, upload or self-signed")
+		return nil, errInvalid("method", "invalid", "choose http, dns-cloudflare, dns-arvan, upload or self-signed")
 	}
 	if len(domains) == 0 {
 		return nil, errInvalid("domains", "required", "name at least one domain")
@@ -309,7 +313,7 @@ func (s *Service) RenewCertificate(ctx context.Context, a *Actor, id int64) erro
 		return err
 	}
 	tag, err := s.DB.Exec(ctx, `UPDATE certificates SET status = 'pending', last_error = '', updated_at = now()
-		WHERE id = $1 AND method IN ('http', 'dns-cloudflare') AND status <> 'issuing'`, id)
+		WHERE id = $1 AND method IN ('http', 'dns-cloudflare', 'dns-arvan') AND status <> 'issuing'`, id)
 	if err != nil {
 		return err
 	}
@@ -375,7 +379,7 @@ type IssueJob struct {
 // as issuing.
 func (s *Service) DueCertificates(ctx context.Context, renewBefore time.Duration) ([]IssueJob, error) {
 	rows, err := s.DB.Query(ctx, `UPDATE certificates SET status = 'issuing', updated_at = now()
-		WHERE method IN ('http', 'dns-cloudflare') AND (status = 'pending'
+		WHERE method IN ('http', 'dns-cloudflare', 'dns-arvan') AND (status = 'pending'
 		   OR (status IN ('valid', 'failed') AND auto_renew AND not_after IS NOT NULL AND not_after < $1
 		       AND updated_at < now() - interval '6 hours'))
 		RETURNING id, domains, method, node_id, email, dns_token`, s.now().Add(renewBefore))
@@ -537,4 +541,14 @@ func (s *Service) injectCertificates(ctx context.Context, config []byte) ([]byte
 
 func pemLines(s string) []string {
 	return strings.Split(strings.TrimSpace(s), "\n")
+}
+
+// NodeAddress returns the address a node is reached at, for checks before
+// a certificate is issued through it.
+func (s *Service) NodeAddress(ctx context.Context, id int64) (string, error) {
+	n, err := s.getNode(ctx, s.DB, id)
+	if err != nil {
+		return "", err
+	}
+	return n.Address, nil
 }

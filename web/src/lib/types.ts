@@ -14,6 +14,7 @@ export interface Limits {
   maxUsersPerDay?: number;
   maxAllocPerDayBytes?: number;
   maxSubAccounts?: number;
+  maxSubLevels?: number;
   minTrafficBytes?: number;
   maxTrafficBytes?: number;
   minDays?: number;
@@ -399,7 +400,7 @@ export interface Certificate {
   id: number;
   name: string;
   domains: string[];
-  method: 'http' | 'dns-cloudflare' | 'upload' | 'self-signed';
+  method: 'http' | 'dns-cloudflare' | 'dns-arvan' | 'upload' | 'self-signed';
   nodeId?: number;
   email: string;
   hasToken: boolean;

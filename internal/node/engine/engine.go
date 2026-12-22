@@ -231,6 +231,7 @@ func prepare(config json.RawMessage) ([]byte, []xrayconf.Inbound, error) {
 	policy["levels"], _ = json.Marshal(levels)
 	root["policy"], _ = json.Marshal(policy)
 	delete(root, "api") // the node talks to Xray in-process
+	addDNSHijack(root, inbounds)
 	base, err := json.Marshal(root)
 	return base, inbounds, err
 }

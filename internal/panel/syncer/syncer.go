@@ -21,6 +21,7 @@ import (
 	"github.com/behzadtaghdisi/asanspart/internal/node/client"
 	"github.com/behzadtaghdisi/asanspart/internal/node/nodeapi"
 	"github.com/behzadtaghdisi/asanspart/internal/probe"
+	"github.com/behzadtaghdisi/asanspart/internal/snitest"
 	"github.com/behzadtaghdisi/asanspart/internal/warp"
 )
 
@@ -477,6 +478,15 @@ func (s *Syncer) Probe(ctx context.Context, nodeID int64, req nodeapi.ProbeReque
 		return nil, err
 	}
 	return s.client(t).Probe(ctx, req)
+}
+
+// SNI tests server names from a node.
+func (s *Syncer) SNI(ctx context.Context, nodeID int64, req snitest.Request) (*snitest.Report, error) {
+	t, err := s.target(ctx, nodeID)
+	if err != nil {
+		return nil, err
+	}
+	return s.client(t).SNI(ctx, req)
 }
 
 // Warp registers a WARP device from a node's network.

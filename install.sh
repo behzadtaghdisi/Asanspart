@@ -165,14 +165,29 @@ systemd_ok() { [[ $NO_SERVICE -eq 0 && -d /run/systemd/system ]]; }
 rand() { LC_ALL=C tr -dc 'A-Za-z0-9' </dev/urandom | head -c "${1:-24}" || true; }
 valid_port() { [[ "$1" =~ ^[0-9]+$ ]] && (("$1" >= 1 && "$1" <= 65535)); }
 
+# public_ip prints this server's IPv4 address. IPv4 comes first: a panel
+# without IPv6 cannot reach a node by its IPv6 address, and the node only
+# lets the panel's own addresses in. public_ip6 prints the IPv6 one, if any.
 public_ip() {
   [[ -n "$PUBLIC_IP" ]] && { printf '%s' "$PUBLIC_IP"; return; }
   local ip=""
-  for u in https://api.ipify.org https://ifconfig.me https://icanhazip.com; do
-    ip="$(curl -fsS -m 4 "$u" 2>/dev/null | tr -d '[:space:]' || true)"
-    [[ "$ip" =~ ^[0-9a-fA-F.:]+$ ]] && { printf '%s' "$ip"; return; }
+  for u in https://api.ipify.org https://ipv4.icanhazip.com https://ifconfig.me/ip https://ipinfo.io/ip; do
+    ip="$(curl -4 -fsS -m 4 "$u" 2>/dev/null | tr -d '[:space:]' || true)"
+    [[ "$ip" =~ ^[0-9]+\.[0-9]+\.[0-9]+\.[0-9]+$ ]] && { printf '%s' "$ip"; return; }
   done
-  ip route get 1.1.1.1 2>/dev/null | awk '{for(i=1;i<=NF;i++) if($i=="src"){print $(i+1); exit}}' || true
+  ip="$(ip -4 route get 1.1.1.1 2>/dev/null | awk '{for(i=1;i<=NF;i++) if($i=="src"){print $(i+1); exit}}' || true)"
+  if [[ -n "$ip" ]]; then printf '%s' "$ip"; return; fi
+  # A server with IPv6 only.
+  public_ip6
+}
+
+public_ip6() {
+  local ip=""
+  for u in https://api6.ipify.org https://ipv6.icanhazip.com; do
+    ip="$(curl -6 -fsS -m 4 "$u" 2>/dev/null | tr -d '[:space:]' || true)"
+    [[ "$ip" =~ ^[0-9a-fA-F:]+$ && "$ip" == *:* ]] && { printf '%s' "$ip"; return; }
+  done
+  ip -6 route get 2606:4700:4700::1111 2>/dev/null | awk '{for(i=1;i<=NF;i++) if($i=="src"){print $(i+1); exit}}' || true
 }
 
 fetch() { # fetch URL DEST
@@ -619,7 +634,14 @@ EOF
   say ""
   say "  $key"
   say ""
-  say "  آدرس این سرور را هم در پنل وارد کن / Use this server's address in the panel: $(public_ip)"
+  local myip myip6
+  myip="$(public_ip)"; myip6="$(public_ip6)"
+  say "  آدرس این سرور را هم در پنل وارد کن / Use this server's address in the panel: ${B}$myip${N}"
+  if [[ "$myip" == *:* ]]; then
+    warn "this server has no IPv4 address: the panel server needs IPv6 to reach it"
+  elif [[ -n "$myip6" ]]; then
+    say "  (IPv6: $myip6 — فقط اگر سرور پنل هم IPv6 دارد / only if the panel server has IPv6 too)"
+  fi
   say "  پورت‌های اینباندهایی که در پروفایل گذاشتی باید روی این سرور باز باشند."
   say "  The inbound ports you use in the profile must be open on this server."
   if [[ $started -eq 0 ]]; then

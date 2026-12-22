@@ -97,6 +97,7 @@ func (e *Engine) syncSingBox() {
 	var list []singbox.Inbound
 	var tags []string
 	grew := false
+	var hops []portHop
 	now := map[string]map[string]string{} // tag -> email -> user JSON
 	for tag, r := range e.inbounds {
 		if r.sb == nil {
@@ -131,10 +132,14 @@ func (e *Engine) syncSingBox() {
 			}
 			json.Unmarshal(r.sb.Raw, &raw) //nolint:errcheck
 			in.Options = raw.Settings
+			if h, ok := hopOf(r.sb.Raw, r.sb.Port); ok {
+				hops = append(hops, h)
+			}
 		}
 		list = append(list, in)
 		tags = append(tags, tag)
 	}
+	applyPortHops(hops)
 	if len(list) == 0 {
 		e.sb.Sync(nil, nil) //nolint:errcheck
 		e.sbApplied = nil

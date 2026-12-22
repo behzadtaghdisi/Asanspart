@@ -136,7 +136,7 @@ export default function Certificates() {
                         </ActionIcon>
                       </Menu.Target>
                       <Menu.Dropdown>
-                        {(c.method === 'http' || c.method === 'dns-cloudflare') && (
+                        {(c.method === 'http' || c.method === 'dns-cloudflare' || c.method === 'dns-arvan') && (
                           <Menu.Item leftSection={<IconRefresh size={15} />} disabled={busy} onClick={() => renew.mutate(c.id)}>
                             {t('تمدید / صدور دوباره', 'Renew / issue again')}
                           </Menu.Item>
@@ -163,7 +163,7 @@ export default function Certificates() {
                       variant="outline"
                       color="gray"
                       leftSection={
-                        c.method === 'dns-cloudflare' ? (
+                        c.method === 'dns-cloudflare' || c.method === 'dns-arvan' ? (
                           <IconCloud size={11} />
                         ) : c.method === 'http' ? (
                           <IconWorldWww size={11} />
@@ -178,7 +178,9 @@ export default function Certificates() {
                           : t('HTTP روی پنل', 'HTTP on the panel')
                         : c.method === 'dns-cloudflare'
                           ? 'Cloudflare DNS'
-                          : c.method === 'upload'
+                          : c.method === 'dns-arvan'
+                            ? 'ArvanCloud DNS'
+                            : c.method === 'upload'
                             ? t('آپلود شده', 'uploaded')
                             : t('خودامضا', 'self-signed')}
                     </Badge>
@@ -199,7 +201,7 @@ export default function Certificates() {
                     <Text size="xs" c="dimmed" truncate maw="70%">
                       {c.usedBy.length ? t('استفاده در: ', 'Used by: ') + c.usedBy.join('، ') : t('هنوز استفاده نشده', 'Not used yet')}
                     </Text>
-                    {(c.method === 'http' || c.method === 'dns-cloudflare') && (
+                    {(c.method === 'http' || c.method === 'dns-cloudflare' || c.method === 'dns-arvan') && (
                       <Switch size="xs" label={t('تمدید خودکار', 'Auto-renew')} checked={c.autoRenew} onChange={() => toggle.mutate(c)} />
                     )}
                   </Group>
@@ -314,7 +316,7 @@ function NewCertificate({ nodes, onClose }: { nodes: Node[]; onClose: () => void
   const i = useI18n();
   const { t } = i;
   const mobile = useMediaQuery('(max-width: 48em)');
-  const [method, setMethod] = useState<'http' | 'dns-cloudflare' | 'upload' | 'self-signed'>('http');
+  const [method, setMethod] = useState<'http' | 'dns-cloudflare' | 'dns-arvan' | 'upload' | 'self-signed'>('http');
   const [domains, setDomains] = useState<string[]>([]);
   const [where, setWhere] = useState('panel');
   const [email, setEmail] = useState('');
@@ -329,7 +331,7 @@ function NewCertificate({ nodes, onClose }: { nodes: Node[]; onClose: () => void
         method,
         domains,
         email,
-        token: method === 'dns-cloudflare' ? token : undefined,
+        token: method === 'dns-cloudflare' || method === 'dns-arvan' ? token : undefined,
         nodeId: method === 'http' && where !== 'panel' ? Number(where) : undefined,
         certPem: method === 'upload' ? cert : undefined,
         keyPem: method === 'upload' ? key : undefined,
@@ -340,7 +342,10 @@ function NewCertificate({ nodes, onClose }: { nodes: Node[]; onClose: () => void
       onDone: onClose,
     },
   );
-  const ok = method === 'upload' ? !!cert && !!key : domains.length > 0 && (method !== 'dns-cloudflare' || !!token);
+  const dns = method === 'dns-cloudflare' || method === 'dns-arvan';
+  const ok = method === 'upload' ? !!cert && !!key : domains.length > 0 && (!dns || !!token);
+  const irDomain = domains.some((d) => d.toLowerCase().endsWith('.ir'));
+  const node = nodes.find((n) => String(n.id) === where);
   return (
     <Modal opened onClose={onClose} title={t('گواهی جدید', 'New certificate')} size="lg" fullScreen={mobile}>
       <Stack>
@@ -351,13 +356,22 @@ function NewCertificate({ nodes, onClose }: { nodes: Node[]; onClose: () => void
           data={[
             { value: 'http', label: 'Let’s Encrypt' },
             { value: 'dns-cloudflare', label: 'Cloudflare DNS' },
+            { value: 'dns-arvan', label: 'ArvanCloud DNS' },
             { value: 'upload', label: t('آپلود', 'Upload') },
             { value: 'self-signed', label: t('خودامضا', 'Self-signed') },
           ]}
         />
         <Text size="sm" c="dimmed">
           {method === 'http' &&
-            t('پورت ۸۰ سرورِ دامنه باید باز باشد.', 'Port 80 must be open on the domain’s server.')}
+            t(
+              'Let’s Encrypt از خارج به پورت ۸۰ همان IPای که دامنه به آن اشاره می‌کند وصل می‌شود؛ پس دامنه باید مستقیم (بدون CDN) به سروری اشاره کند که پایین انتخاب می‌کنی. گواهی در پنل نگه داشته می‌شود و روی هر نودی که اینباندش از آن استفاده کند فرستاده می‌شود.',
+              'Let’s Encrypt connects from abroad to port 80 of the IP the domain points to, so the domain must point straight (no CDN) at the server you pick below. The certificate is kept on the panel and sent to every node whose inbound uses it.',
+            )}
+          {method === 'dns-arvan' &&
+            t(
+              'برای دامنه‌های .ir (کلادفلر آن‌ها را قبول نمی‌کند): یک رکورد TXT در DNS آروان ساخته و بعد پاک می‌شود. پورت باز لازم نیست، پس برای سرور داخل ایران و دامنه‌ی پشت CDN آروان هم کار می‌کند؛ wildcard هم می‌شود. کلید API را از پنل آروان ← پروفایل ← کلیدهای API بساز.',
+              'For .ir domains (Cloudflare does not take them): a TXT record is created in ArvanCloud’s DNS and removed afterwards. No open port is needed, so it also works for a server in Iran and a domain behind ArvanCloud’s CDN; wildcards work too. Make an API key in the ArvanCloud panel → Profile → API keys.',
+            )}
           {method === 'dns-cloudflare' &&
             t(
               'یک رکورد TXT در Cloudflare ساخته و بعد پاک می‌شود؛ پورت لازم نیست و دامنه‌ی wildcard (*.example.com) هم می‌شود. توکن API با دسترسی Zone → DNS → Edit بساز.',
@@ -369,7 +383,10 @@ function NewCertificate({ nodes, onClose }: { nodes: Node[]; onClose: () => void
               'Paste the certificate and key (PEM), for example a Cloudflare Origin certificate.',
             )}
           {method === 'self-signed' &&
-            t('برای تست یا IP؛ کلاینت‌ها باید allowInsecure یا pin داشته باشند.', 'For testing or an IP; clients need allowInsecure or a pin.')}
+            t(
+              'برای تست یا IP؛ کلاینت‌ها باید allowInsecure یا pin داشته باشند. انتخاب نود لازم ندارد: گواهی همین‌جا در پنل ساخته می‌شود (بدون چالش) و فقط به نودهایی می‌رود که اینباندشان آن را انتخاب کرده؛ روی بقیه‌ی نودها اثری ندارد.',
+              'For testing or an IP; clients need allowInsecure or a pin. It needs no node: it is made right here on the panel (no check) and goes only to the nodes whose inbound picked it; other nodes are untouched.',
+            )}
         </Text>
         {method !== 'upload' && (
           <TagsInput
@@ -395,7 +412,28 @@ function NewCertificate({ nodes, onClose }: { nodes: Node[]; onClose: () => void
             onChange={(v) => setWhere(v ?? 'panel')}
             allowDeselect={false}
             leftSection={<IconServer2 size={16} />}
+            description={
+              node
+                ? t(
+                    `رکورد A دامنه باید ${node.address} باشد؛ نود فقط چند ثانیه پورت ۸۰ را برای جواب باز می‌کند.`,
+                    `The domain’s A record must be ${node.address}; the node opens port 80 only for the few seconds of the check.`,
+                  )
+                : t('رکورد A دامنه باید IP سرور پنل باشد.', 'The domain’s A record must be the panel server’s IP.')
+            }
           />
+        )}
+        {method === 'http' && irDomain && (
+          <Alert color="orange" variant="light" p="xs">
+            <Text size="xs">
+              {t(
+                'دامنه‌ی .ir: اگر سرورش داخل ایران است، سرورهای Let’s Encrypt از خارج معمولاً به پورت ۸۰ آن نمی‌رسند و صدور شکست می‌خورد. روش «ArvanCloud DNS» به پورت نیاز ندارد.',
+                '.ir domain: if its server is in Iran, Let’s Encrypt’s servers abroad usually cannot reach its port 80 and issuing fails. The “ArvanCloud DNS” method needs no port.',
+              )}
+            </Text>
+            <Button size="compact-xs" variant="light" mt={6} onClick={() => setMethod('dns-arvan')}>
+              {t('رفتن به ArvanCloud DNS', 'Switch to ArvanCloud DNS')}
+            </Button>
+          </Alert>
         )}
         {method === 'dns-cloudflare' && (
           <TextInput
@@ -406,7 +444,17 @@ function NewCertificate({ nodes, onClose }: { nodes: Node[]; onClose: () => void
             classNames={{ input: 'ltr' }}
           />
         )}
-        {(method === 'http' || method === 'dns-cloudflare') && (
+        {method === 'dns-arvan' && (
+          <TextInput
+            label={t('کلید API آروان', 'ArvanCloud API key')}
+            description="Apikey xxxxxxxx-xxxx-…"
+            type="password"
+            value={token}
+            onChange={(e) => setToken(e.currentTarget.value)}
+            classNames={{ input: 'ltr' }}
+          />
+        )}
+        {(method === 'http' || dns) && (
           <TextInput
             label={t('ایمیل (اختیاری)', 'Email (optional)')}
             description={t('برای هشدار انقضا از Let’s Encrypt', 'For expiry notices from Let’s Encrypt')}

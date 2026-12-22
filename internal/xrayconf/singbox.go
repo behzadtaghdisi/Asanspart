@@ -4,6 +4,7 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"strconv"
 	"strings"
 
 	"github.com/behzadtaghdisi/asanspart/internal/outbound"
@@ -148,6 +149,8 @@ func singBoxSpec(in *Inbound, c Client, s *outbound.Spec) (*outbound.Spec, error
 		if raw.Hints.SNI != "" {
 			s.TLS.ServerName = raw.Hints.SNI
 		}
+		s.TLS.PinnedPeerCertSHA256 = raw.Hints.PinnedPeerCertSHA256
+		s.TLS.ECHConfigList = raw.Hints.ECHConfigList
 	}
 	switch strings.ToLower(st.Type) {
 	case "hysteria2":
@@ -156,13 +159,19 @@ func singBoxSpec(in *Inbound, c Client, s *outbound.Spec) (*outbound.Spec, error
 		if st.Obfs != nil && st.Obfs.Type == "salamander" {
 			h.Obfs, h.ObfsPassword = "salamander", st.Obfs.Password
 		}
+		// Port hopping reaches the node's own ports only: a relay (a host
+		// with another port) forwards just the one port.
+		if hop := strings.TrimSpace(raw.Hints.PortHop); hop != "" && s.Port == in.Port {
+			s.Ports = strconv.Itoa(s.Port) + "," + hop
+			h.HopInterval = raw.Hints.HopInterval
+		}
 		s.Hysteria = h
 		if s.TLS != nil {
 			s.TLS.Fingerprint = ""
 		}
 	case "tuic":
 		s.Protocol, s.UUID, s.Password = outbound.TUIC, c.UUID, c.Password
-		s.TUIC = &outbound.TUICOptions{CongestionControl: st.CongestionControl, ZeroRTT: st.ZeroRTT}
+		s.TUIC = &outbound.TUICOptions{CongestionControl: st.CongestionControl, ZeroRTT: st.ZeroRTT, UDPRelayMode: raw.Hints.UDPRelayMode}
 		if s.TLS != nil {
 			s.TLS.Fingerprint = ""
 			if len(s.TLS.ALPN) == 0 {

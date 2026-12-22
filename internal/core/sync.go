@@ -155,6 +155,11 @@ func (s *Service) DesiredState(ctx context.Context, nodeID int64) (engine.State,
 	if err != nil {
 		return engine.State{}, "", err
 	}
+	// Rules limited to cores (OpenVPN, AmneziaWG, sing-box…) get the tags
+	// of this node's inbounds of those cores.
+	if filtered, err = xrayconf.ExpandCoreRules(filtered); err != nil {
+		return engine.State{}, "", err
+	}
 	if filtered, err = s.injectCertificates(ctx, filtered); err != nil {
 		return engine.State{}, "", err
 	}

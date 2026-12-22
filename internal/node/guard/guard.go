@@ -75,6 +75,9 @@ type Guard struct {
 	// difference from Xray's own count is reported by TakeExtra.
 	weights map[string]float64
 	extra   map[string]*extraBytes
+	// sources are the users of inbounds whose connections carry no user
+	// (OpenVPN's tunnel), by tag and then by the user's tunnel address.
+	sources map[string]map[string]string
 }
 
 // extraBytes is what the multipliers added to (or, below 1, took from) a
@@ -115,7 +118,45 @@ type conn struct {
 // New returns a guard with no limits. Exact accounting is on.
 func New() *Guard {
 	return &Guard{limits: map[string]Limit{}, users: map[string]*user{}, blocked: map[string]string{},
-		rejected: map[string]int{}, exact: true, now: time.Now, weights: map[string]float64{}, extra: map[string]*extraBytes{}}
+		rejected: map[string]int{}, exact: true, now: time.Now, weights: map[string]float64{}, extra: map[string]*extraBytes{},
+		sources: map[string]map[string]string{}}
+}
+
+// SetSources tells the guard which user each tunnel address of an inbound
+// belongs to, for inbounds whose connections reach Xray without a user
+// (OpenVPN). Their speed limits then apply. An empty map forgets the tag.
+func (g *Guard) SetSources(tag string, byAddr map[string]string) {
+	g.mu.Lock()
+	defer g.mu.Unlock()
+	if len(byAddr) == 0 {
+		delete(g.sources, tag)
+		return
+	}
+	g.sources[tag] = byAddr
+}
+
+// speedTicket returns a ticket that only applies the speed limit of the
+// user a connection without a user comes from, or nil. Such a connection
+// is already admitted and counted outside Xray.
+func (g *Guard) speedTicket(tag, ip string) *ticket {
+	g.mu.Lock()
+	defer g.mu.Unlock()
+	email := g.sources[tag][ip]
+	if email == "" {
+		return nil
+	}
+	l, ok := g.limits[email]
+	if !ok || (l.SpeedUp <= 0 && l.SpeedDown <= 0) {
+		return nil
+	}
+	u := g.users[email]
+	if u == nil {
+		u = &user{conns: map[*conn]struct{}{}, ips: map[string]*ipState{}}
+		u.quota.Store(-1)
+		g.users[email] = u
+		g.updateRates(email, u)
+	}
+	return &ticket{g: g, email: email, c: &conn{tag: tag}, u: u, up: u.up, down: u.down, weight: 1, noSplice: true}
 }
 
 // SetWeights sets the traffic multiplier of each inbound by tag. Inbounds

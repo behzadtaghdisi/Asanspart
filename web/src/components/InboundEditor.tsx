@@ -29,6 +29,7 @@ import type { Certificate } from '../lib/types';
 import { notifyError } from '../lib/errors';
 import { useI18n } from '../lib/i18n';
 import { AreaF, MultiF, NumF, SelectF, SwitchF, TagsF, TextF, getPath, removePath, setPath, type Json } from './form/bind';
+import { SniFinder } from './SniFinder';
 
 // --- helpers ---------------------------------------------------------------------
 
@@ -388,6 +389,182 @@ export const TEMPLATES: Template[] = [
 async function wireguardInbound(): Promise<Json> {
   const k = await post<{ privateKey: string; publicKey: string }>('/tools/wireguard-keys');
   return { protocol: 'wireguard', settings: { secretKey: k.privateKey, mtu: 1420 }, _asp: { subnet: '10.112.0.0/12' } };
+}
+
+const HY2_MASQ_SITES = ['https://www.bing.com', 'https://www.microsoft.com', 'https://www.apple.com', 'https://news.ycombinator.com', 'https://www.wikipedia.org'];
+
+/** Hysteria2Section edits everything a Hysteria2 inbound on sing-box has:
+ * the disguise (Salamander obfuscation and the masquerade site browsers
+ * see), port hopping, bandwidth and Brutal. */
+function Hysteria2Section(b: TabProps) {
+  const { t } = useI18n();
+  const raw = b.value;
+  const masq = getPath(raw, 'settings.masquerade');
+  const mType: string = !masq ? 'none' : typeof masq === 'string' ? (masq.startsWith('file://') ? 'file' : 'proxy') : (masq.type ?? 'proxy');
+  const setMasq = (v: any) => b.onChange(setPath(raw, 'settings.masquerade', v));
+  const hop: string = getPath(raw, '_asp.portHop') ?? '';
+  const hopBad = hop !== '' && !/^\d{1,5}-\d{1,5}$/.test(hop);
+  return (
+    <Section title="Hysteria2">
+      <Text fw={700} size="sm">
+        {t('استتار', 'Disguise')}
+      </Text>
+      <Switch
+        checked={getPath(raw, 'settings.obfs.type') === 'salamander'}
+        onChange={(e) => b.onChange(setPath(raw, 'settings.obfs', e.currentTarget.checked ? { type: 'salamander', password: hex(12) } : undefined))}
+        label={t('استتار Salamander', 'Salamander obfuscation')}
+        description={t(
+          'بسته‌ها دیگر شبیه QUIC نیستند؛ در شبکه‌هایی که QUIC را محدود می‌کنند بهتر رد می‌شود. با Masquerade جمع نمی‌شود (سایت جعلی دیده نمی‌شود).',
+          'Packets no longer look like QUIC; gets through networks that throttle QUIC. It does not combine with Masquerade (the fake site is no longer visible).',
+        )}
+      />
+      {getPath(raw, 'settings.obfs.type') === 'salamander' && (
+        <Group align="flex-end" gap="xs">
+          <TextF {...b} path="settings.obfs.password" label={t('رمز استتار', 'Obfuscation password')} mono />
+          <Button variant="default" size="xs" mb={4} onClick={() => b.onChange(setPath(raw, 'settings.obfs.password', hex(12)))}>
+            {t('رمز تازه', 'New password')}
+          </Button>
+        </Group>
+      )}
+      <SegmentedControl
+        fullWidth
+        value={mType}
+        onChange={(v) => {
+          if (v === 'none') setMasq(undefined);
+          if (v === 'proxy') setMasq({ type: 'proxy', url: HY2_MASQ_SITES[0], rewrite_host: true });
+          if (v === 'file') setMasq({ type: 'file', directory: '/var/www/html' });
+          if (v === 'string') setMasq({ type: 'string', status_code: 200, headers: { 'content-type': 'text/html' }, content: '<!doctype html><title>Welcome</title><h1>It works</h1>' });
+        }}
+        data={[
+          { value: 'none', label: t('بدون Masquerade', 'No masquerade') },
+          { value: 'proxy', label: t('نمایش یک سایت', 'Show a site') },
+          { value: 'file', label: t('پوشه‌ی فایل', 'A folder') },
+          { value: 'string', label: t('متن ثابت', 'Fixed text') },
+        ]}
+      />
+      <Text size="xs" c="dimmed">
+        {t(
+          'وقتی کسی (مثلاً سامانه‌ی فیلترینگ) با مرورگر یا HTTP/3 به این پورت سر بزند، به‌جای خطا این را می‌بیند؛ سرور شبیه یک سایت معمولی می‌شود.',
+          'When someone (a censor’s prober, say) opens this port with a browser or HTTP/3, they see this instead of an error: the server looks like an ordinary website.',
+        )}
+      </Text>
+      {mType === 'proxy' && typeof masq === 'object' && (
+        <SimpleGrid cols={{ base: 1, sm: 2 }}>
+          <Select
+            label={t('سایت', 'Site')}
+            data={[...new Set([masq.url, ...HY2_MASQ_SITES].filter(Boolean))]}
+            value={masq.url ?? null}
+            searchable
+            onChange={(v) => v && setMasq({ ...masq, url: v })}
+            classNames={{ input: 'ltr' }}
+          />
+          <TextInput label={t('یا آدرس دلخواه', 'Or any address')} classNames={{ input: 'ltr' }} value={masq.url ?? ''} onChange={(e) => setMasq({ ...masq, url: e.currentTarget.value })} />
+          <Switch checked={!!masq.rewrite_host} onChange={(e) => setMasq({ ...masq, rewrite_host: e.currentTarget.checked })} label={t('بازنویسی Host', 'Rewrite Host')} />
+        </SimpleGrid>
+      )}
+      {mType === 'proxy' && typeof masq === 'string' && (
+        <TextF {...b} path="settings.masquerade" label="Masquerade URL" mono />
+      )}
+      {mType === 'file' && (
+        <TextInput
+          label={t('پوشه روی نود', 'Folder on the node')}
+          classNames={{ input: 'ltr' }}
+          value={typeof masq === 'object' ? masq.directory ?? '' : String(masq).replace('file://', '')}
+          onChange={(e) => setMasq({ type: 'file', directory: e.currentTarget.value })}
+        />
+      )}
+      {mType === 'string' && typeof masq === 'object' && (
+        <>
+          <SimpleGrid cols={{ base: 1, sm: 2 }}>
+            <TextInput
+              label={t('کد وضعیت', 'Status code')}
+              classNames={{ input: 'ltr' }}
+              value={String(masq.status_code ?? 200)}
+              onChange={(e) => setMasq({ ...masq, status_code: Number(e.currentTarget.value) || 200 })}
+            />
+            <TextInput
+              label="Content-Type"
+              classNames={{ input: 'ltr' }}
+              value={masq.headers?.['content-type'] ?? ''}
+              onChange={(e) => setMasq({ ...masq, headers: { ...(masq.headers ?? {}), 'content-type': e.currentTarget.value } })}
+            />
+          </SimpleGrid>
+          <Textarea label={t('محتوا', 'Content')} autosize minRows={3} classNames={{ input: 'ltr mono' }} value={masq.content ?? ''} onChange={(e) => setMasq({ ...masq, content: e.currentTarget.value })} />
+        </>
+      )}
+
+      <Text fw={700} size="sm" mt="sm">
+        {t('پرش پورت (Port hopping)', 'Port hopping')}
+      </Text>
+      <SimpleGrid cols={{ base: 1, sm: 2 }}>
+        <TextInput
+          label={t('بازه‌ی پورت‌ها', 'Port range')}
+          placeholder="20000-40000"
+          classNames={{ input: 'ltr' }}
+          value={hop}
+          error={hopBad ? t('مثل 20000-40000', 'Like 20000-40000') : undefined}
+          onChange={(e) => b.onChange(setPath(raw, '_asp.portHop', e.currentTarget.value.trim() || undefined))}
+          description={t(
+            'برنامه‌ی کاربر مدام بین این پورت‌های UDP جابه‌جا می‌شود؛ محدود کردن یک پورت اثر ندارد. نود خودش این بازه را به پورت اینباند می‌فرستد (iptables). در فایروال ارائه‌دهنده هم باز باشد.',
+            'The user’s app keeps moving between these UDP ports, so throttling one port does nothing. The node sends the range to the inbound’s port itself (iptables). Open it in the provider’s firewall too.',
+          )}
+        />
+        <NumF {...b} path="_asp.hopInterval" label={t('فاصله‌ی پرش (ثانیه)', 'Hop interval (seconds)')} min={5} placeholder="30" />
+      </SimpleGrid>
+
+      <Text fw={700} size="sm" mt="sm">
+        {t('سرعت و کنترل ازدحام', 'Speed and congestion control')}
+      </Text>
+      <SimpleGrid cols={{ base: 1, sm: 2 }}>
+        <NumF {...b} path="settings.up_mbps" label={t('سرعت ارسال سرور (Mbps)', 'Server upload (Mbps)')} min={0} help={t('با مقدار، Brutal (سرعت ثابت، مقاوم به اختلال)؛ خالی یعنی BBR', 'Set: Brutal (fixed rate, resists packet loss); empty: BBR')} />
+        <NumF {...b} path="settings.down_mbps" label={t('سرعت دریافت سرور (Mbps)', 'Server download (Mbps)')} min={0} />
+        <SwitchF {...b} path="settings.ignore_client_bandwidth" label={t('نادیده گرفتن سرعت اعلامی کاربر (همیشه BBR)', 'Ignore client bandwidth (always BBR)')} />
+        <SwitchF {...b} path="settings.brutal_debug" label="Brutal debug log" />
+      </SimpleGrid>
+    </Section>
+  );
+}
+
+const ANYTLS_PADDING: Record<string, string[]> = {
+  default: ['stop=8', '0=30-30', '1=100-400', '2=400-500,c,500-1000,c,500-1000,c,500-1000,c,500-1000', '3=9-9,500-1000', '4=500-1000', '5=500-1000', '6=500-1000', '7=500-1000'],
+  light: ['stop=4', '0=30-30', '1=100-300', '2=200-400', '3=200-400'],
+  heavy: ['stop=12', '0=30-30', '1=200-600', '2=600-900,c,900-1300,c,900-1300,c,900-1300', '3=9-9,900-1300', '4=900-1300', '5=900-1300', '6=900-1300', '7=900-1300', '8=500-1000', '9=500-1000', '10=500-1000', '11=500-1000'],
+};
+
+/** AnyTLSSection edits AnyTLS's padding: how the first packets of each
+ * connection are sized to hide the inner TLS handshake. */
+function AnyTLSSection(b: TabProps) {
+  const { t } = useI18n();
+  const raw = b.value;
+  const scheme: string[] = getPath(raw, 'settings.padding_scheme') ?? [];
+  const preset = Object.entries(ANYTLS_PADDING).find(([, v]) => v.join('\n') === scheme.join('\n'))?.[0] ?? (scheme.length ? 'custom' : 'default');
+  return (
+    <Section title="AnyTLS">
+      <SegmentedControl
+        fullWidth
+        value={preset}
+        onChange={(v) => b.onChange(setPath(raw, 'settings.padding_scheme', v === 'default' ? undefined : v === 'custom' ? scheme : ANYTLS_PADDING[v]))}
+        data={[
+          { value: 'default', label: t('پیش‌فرض', 'Default') },
+          { value: 'light', label: t('سبک (سریع‌تر)', 'Light (faster)') },
+          { value: 'heavy', label: t('سنگین (پنهان‌تر)', 'Heavy (stealthier)') },
+          { value: 'custom', label: t('دلخواه', 'Custom') },
+        ]}
+      />
+      <Textarea
+        label="padding_scheme"
+        description={t('هر خط یک قانون؛ خالی = پیش‌فرض sing-box', 'One rule a line; empty = sing-box’s default')}
+        autosize
+        minRows={3}
+        classNames={{ input: 'ltr mono' }}
+        value={(preset === 'default' ? ANYTLS_PADDING.default : scheme).join('\n')}
+        onChange={(e) => {
+          const lines = e.currentTarget.value.split('\n').map((l) => l.trim()).filter(Boolean);
+          b.onChange(setPath(raw, 'settings.padding_scheme', lines.length ? lines : undefined));
+        }}
+      />
+    </Section>
+  );
 }
 
 /** singboxInbound is a new sing-box inbound of a type, with sensible settings. */
@@ -1202,6 +1379,7 @@ function SecurityTab({ sec, net, ...b }: TabProps & { sec: string; net: string }
   const raw = b.value;
   const [busy, setBusy] = useState('');
   const [pub, setPub] = useState('');
+  const [sniOpen, setSniOpen] = useState(false);
   const priv = getPath(raw, 'streamSettings.realitySettings.privateKey');
   useEffect(() => {
     if (sec !== 'reality' || !priv) return setPub('');
@@ -1395,6 +1573,23 @@ function SecurityTab({ sec, net, ...b }: TabProps & { sec: string; net: string }
               />
               <TagsF {...b} path="streamSettings.realitySettings.serverNames" label="SNI (serverNames)" />
             </SimpleGrid>
+            <Group>
+              <Button size="xs" variant="light" leftSection={<IconRadar size={14} />} onClick={() => setSniOpen(true)}>
+                {t('جستجو و تست SNI', 'Find and test an SNI')}
+              </Button>
+            </Group>
+            {sniOpen && (
+              <SniFinder
+                onClose={() => setSniOpen(false)}
+                onPick={(d) => {
+                  let next = setPath(raw, 'streamSettings.realitySettings.target', `${d}:443`);
+                  next = removePath(next, 'streamSettings.realitySettings.dest');
+                  next = setPath(next, 'streamSettings.realitySettings.serverNames', [d]);
+                  b.onChange(next);
+                  setSniOpen(false);
+                }}
+              />
+            )}
             <TextF
               {...b}
               path="streamSettings.realitySettings.privateKey"
@@ -1963,50 +2158,90 @@ function SingBoxSettings(b: TabProps) {
           </>
         )}
       </Section>
-      {typ === 'hysteria2' && (
-        <Section title="Hysteria2">
-          <SimpleGrid cols={{ base: 1, sm: 2 }}>
-            <NumF {...b} path="settings.up_mbps" label={t('سرعت ارسال سرور (Mbps)', 'Server upload (Mbps)')} min={0} help={t('برای کنترل ازدحام Brutal؛ خالی یعنی BBR', 'For Brutal congestion control; empty means BBR')} />
-            <NumF {...b} path="settings.down_mbps" label={t('سرعت دریافت سرور (Mbps)', 'Server download (Mbps)')} min={0} />
-          </SimpleGrid>
-          <Switch
-            checked={getPath(raw, 'settings.obfs.type') === 'salamander'}
-            onChange={(e) => b.onChange(setPath(raw, 'settings.obfs', e.currentTarget.checked ? { type: 'salamander', password: hex(12) } : undefined))}
-            label={t('استتار Salamander', 'Salamander obfuscation')}
-            description={t('بسته‌ها شبیه QUIC نیستند؛ در بعضی شبکه‌ها بهتر رد می‌شوند', 'Packets no longer look like QUIC; gets through some networks better')}
-          />
-          {getPath(raw, 'settings.obfs.type') === 'salamander' && <TextF {...b} path="settings.obfs.password" label={t('رمز استتار', 'Obfuscation password')} mono />}
-          <SimpleGrid cols={{ base: 1, sm: 2 }}>
-            <SwitchF {...b} path="settings.ignore_client_bandwidth" label={t('نادیده گرفتن سرعت اعلامی کاربر', 'Ignore client bandwidth')} />
-            <TextF {...b} path="settings.masquerade" label="Masquerade" placeholder="https://www.bing.com" mono help={t('چیزی که مرورگرها در این آدرس می‌بینند', 'What browsers see at this address')} />
-          </SimpleGrid>
-        </Section>
-      )}
+      {typ === 'hysteria2' && <Hysteria2Section {...b} />}
       {typ === 'tuic' && (
         <Section title="TUIC">
           <SimpleGrid cols={{ base: 1, sm: 2 }}>
             <SelectF {...b} path="settings.congestion_control" label={t('کنترل ازدحام', 'Congestion control')} data={['bbr', 'cubic', 'new_reno']} />
+            <SelectF
+              {...b}
+              path="_asp.udpRelayMode"
+              label={t('حالت UDP در لینک', 'UDP relay mode in links')}
+              data={[
+                { value: 'native', label: 'native' },
+                { value: 'quic', label: t('quic (بدون گم شدن بسته)', 'quic (lossless)') },
+              ]}
+              clearable
+              placeholder="native"
+            />
             <TextF {...b} path="settings.heartbeat" label="Heartbeat" placeholder="10s" mono />
             <TextF {...b} path="settings.auth_timeout" label="Auth timeout" placeholder="3s" mono />
-            <SwitchF {...b} path="settings.zero_rtt_handshake" label="0-RTT" />
+            <SwitchF {...b} path="settings.zero_rtt_handshake" label={t('0-RTT (سریع‌تر، کمی آسیب‌پذیر به replay)', '0-RTT (faster, slightly replayable)')} />
           </SimpleGrid>
         </Section>
       )}
-      {typ === 'anytls' && (
-        <Section title="AnyTLS">
-          <Text size="xs" c="dimmed">
-            {t('اندازه‌ی بسته‌ها با padding تصادفی پنهان می‌شود؛ تنظیم بیشتر در تب JSON (padding_scheme).', 'Packet sizes are hidden with random padding; more in the JSON tab (padding_scheme).')}
-          </Text>
-        </Section>
-      )}
+      {typ === 'anytls' && <AnyTLSSection {...b} />}
       {typ === 'naive' && (
         <Section title="NaiveProxy">
-          <SelectF {...b} path="settings.network" label={t('شبکه', 'Network')} data={[{ value: 'tcp', label: 'HTTP/2 (TCP)' }, { value: 'udp', label: 'HTTP/3 (QUIC)' }]} clearable />
+          <SimpleGrid cols={{ base: 1, sm: 2 }}>
+            <SelectF {...b} path="settings.network" label={t('شبکه', 'Network')} data={[{ value: 'tcp', label: 'HTTP/2 (TCP)' }, { value: 'udp', label: 'HTTP/3 (QUIC)' }]} clearable />
+            {getPath(raw, 'settings.network') === 'udp' && (
+              <SelectF {...b} path="settings.quic_congestion_control" label={t('کنترل ازدحام QUIC', 'QUIC congestion control')} data={['bbr', 'bbr2', 'cubic', 'reno']} clearable placeholder="bbr" />
+            )}
+          </SimpleGrid>
           <Text size="xs" c="dimmed">
             {t('نام کاربری در لینک، شناسه‌ی عددی کاربر است.', 'The username in links is the user’s numeric id.')}
           </Text>
         </Section>
       )}
+      <Section title={t('شبکه و TLS پیشرفته', 'Advanced network and TLS')}>
+        <SimpleGrid cols={{ base: 1, sm: 2 }}>
+          {(typ === 'anytls' || (typ === 'naive' && getPath(raw, 'settings.network') !== 'udp')) && (
+            <>
+              <SwitchF {...b} path="settings.tcp_fast_open" label="TCP Fast Open" help={t('اتصال سریع‌تر؛ کرنل باید پشتیبانی کند', 'Faster connects; the kernel must support it')} />
+              <SwitchF {...b} path="settings.tcp_multi_path" label="Multipath TCP" />
+            </>
+          )}
+          {(typ === 'hysteria2' || typ === 'tuic' || (typ === 'naive' && getPath(raw, 'settings.network') === 'udp')) && (
+            <>
+              <SwitchF {...b} path="settings.udp_fragment" label={t('تکه کردن UDP', 'UDP fragmentation')} />
+              <TextF {...b} path="settings.udp_timeout" label={t('مهلت NAT UDP', 'UDP NAT timeout')} placeholder="5m" mono />
+            </>
+          )}
+          {(tlsOn || typ !== 'naive') && (
+            <>
+              <SelectF {...b} path="settings.tls.min_version" label={t('کمترین نسخه TLS', 'Minimum TLS version')} data={['1.2', '1.3']} clearable />
+              <SelectF {...b} path="settings.tls.max_version" label={t('بیشترین نسخه TLS', 'Maximum TLS version')} data={['1.2', '1.3']} clearable />
+            </>
+          )}
+        </SimpleGrid>
+        {(tlsOn || typ !== 'naive') && (
+          <>
+            <Switch
+              checked={!!getPath(raw, 'settings.tls.ech.enabled')}
+              onChange={(e) => b.onChange(setPath(raw, 'settings.tls.ech', e.currentTarget.checked ? { enabled: true, key: [] } : undefined))}
+              label={t('ECH (پنهان کردن SNI واقعی)', 'ECH (hides the real SNI)')}
+              description={t(
+                'کلید را با «sing-box generate ech-keypair دامنه» بساز؛ کلید سرور اینجا و ECH config در تنظیمات لینک.',
+                'Make the keys with “sing-box generate ech-keypair DOMAIN”; the server key here and the ECH config in the link settings.',
+              )}
+            />
+            {!!getPath(raw, 'settings.tls.ech.enabled') && (
+              <>
+                <Textarea
+                  label={t('کلید ECH سرور (PEM)', 'Server ECH key (PEM)')}
+                  autosize
+                  minRows={3}
+                  classNames={{ input: 'ltr mono' }}
+                  value={(getPath(raw, 'settings.tls.ech.key') ?? []).join('\n')}
+                  onChange={(e) => b.onChange(setPath(raw, 'settings.tls.ech.key', e.currentTarget.value.split('\n').filter((l) => l.trim())))}
+                />
+                <TextF {...b} path="_asp.echConfigList" label={t('ECH config برای لینک (base64)', 'ECH config for links (base64)')} mono />
+              </>
+            )}
+          </>
+        )}
+      </Section>
       <Section title={t('تنظیمات لینک کاربر', 'User link settings')}>
         <SimpleGrid cols={{ base: 1, sm: 2 }}>
           <TextF {...b} path="_asp.sni" label={t('SNI در لینک', 'SNI in links')} help={t('اگر با SNI سرور فرق دارد', 'When it differs from the server SNI')} />

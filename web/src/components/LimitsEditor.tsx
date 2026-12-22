@@ -4,7 +4,7 @@ import { useGroups, usePlans } from '../lib/queries';
 import type { Limits } from '../lib/types';
 
 type NumKey =
-  | 'maxUsers' | 'maxActiveUsers' | 'maxOnlineUsers' | 'maxUsersPerHour' | 'maxUsersPerDay' | 'maxSubAccounts'
+  | 'maxUsers' | 'maxActiveUsers' | 'maxOnlineUsers' | 'maxUsersPerHour' | 'maxUsersPerDay' | 'maxSubAccounts' | 'maxSubLevels'
   | 'minDays' | 'maxDays' | 'maxDevices' | 'maxIps' | 'maxSpeedMbps' | 'maxResetsPerUser';
 type ByteKey = 'maxAllocPerDayBytes' | 'minTrafficBytes' | 'maxTrafficBytes';
 type BoolKey = 'refunds' | 'allowUnlimitedTraffic' | 'allowUnlimitedDays' | 'allowOnHold' | 'requireGroup' | 'plansOnly';
@@ -110,11 +110,18 @@ export function LimitsEditor({ value, onChange, inheritLabel }: { value: Limits;
             {num('maxUsers', t('حداکثر کل کاربرها', 'Max users'))}
             {num('maxActiveUsers', t('حداکثر کاربر فعال', 'Max active users'))}
             {num('maxOnlineUsers', t('حداکثر کاربر آنلاین', 'Max online users'))}
-            {num('maxSubAccounts', t('حداکثر زیرنماینده', 'Max sub-resellers'))}
+            {num('maxSubAccounts', t('حداکثر زیرنماینده (همه‌ی سطح‌ها)', 'Max sub-resellers (all levels)'))}
+            {num('maxSubLevels', t('عمق زیرنمایندگی (سطح)', 'Sub-reseller depth (levels)'))}
             {num('maxUsersPerHour', t('ساخت کاربر در ساعت', 'New users per hour'))}
             {num('maxUsersPerDay', t('ساخت کاربر در روز', 'New users per day'))}
             {bytes('maxAllocPerDayBytes', t('تخصیص حجم در روز', 'Traffic handed out per day'))}
           </SimpleGrid>
+          <Text size="xs" c="dimmed" mt="xs">
+            {t(
+              'حداکثر زیرنماینده همه‌ی حساب‌های زیر این حساب را می‌شمارد (زیرنماینده‌های زیرنماینده‌ها هم). عمق: ۰ = نمی‌تواند زیرنماینده بسازد، ۱ = زیرنماینده‌هایش نمی‌توانند بسازند، ۲ = یک سطح دیگر و… هر سطح پایین‌تر یکی کمتر دارد. نقش نماینده به‌طور پیش‌فرض ۱ است.',
+              'Max sub-resellers counts every account below this one (sub-resellers of sub-resellers too). Depth: 0 = cannot create sub-resellers, 1 = its sub-resellers cannot create their own, 2 = one more level, and so on; each level down has one less. The reseller role defaults to 1.',
+            )}
+          </Text>
         </Accordion.Panel>
       </Accordion.Item>
 

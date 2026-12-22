@@ -409,3 +409,27 @@ func TestSuspendOnExhaustionIsInherited(t *testing.T) {
 		t.Fatal("SuspendsUsers")
 	}
 }
+
+func TestSubLevels(t *testing.T) {
+	// The owner lets a reseller have two levels below it.
+	top := Chain([2]*Limits{nil, nil}, [2]*Limits{{MaxSubLevels: ptr(1)}, {MaxSubLevels: ptr(2)}})
+	if *top.MaxSubLevels != 2 {
+		t.Fatalf("top %d", *top.MaxSubLevels)
+	}
+	// Its sub-reseller asks for 5 and gets 1; the next one gets 0.
+	mid := Clamp(Limits{MaxSubLevels: ptr(5)}, top)
+	low := Clamp(Limits{}, mid)
+	if *mid.MaxSubLevels != 1 || *low.MaxSubLevels != 0 {
+		t.Fatalf("mid %d low %d", *mid.MaxSubLevels, *low.MaxSubLevels)
+	}
+	if errs := ExceedsParent(Limits{MaxSubLevels: ptr(2)}, top); len(errs) != 1 || errs[0].Field != "maxSubLevels" {
+		t.Fatalf("exceeds %v", errs)
+	}
+	if errs := ExceedsParent(Limits{MaxSubLevels: ptr(1)}, top); len(errs) != 0 {
+		t.Fatalf("exceeds %v", errs)
+	}
+	// Without a rule there is no limit.
+	if Clamp(Limits{}, Unlimited()).MaxSubLevels != nil {
+		t.Fatal("no rule")
+	}
+}

@@ -18,6 +18,7 @@ import (
 	"sort"
 	"strings"
 	"sync"
+	"time"
 
 	xbuf "github.com/xtls/xray-core/common/buf"
 	xnet "github.com/xtls/xray-core/common/net"
@@ -72,6 +73,13 @@ type Server struct {
 	mu    sync.RWMutex
 	peers map[string]Peer // by public key
 	byIP  map[netip.Addr]string
+	keyOf map[netip.Addr]string // tunnel address -> public key (hex)
+
+	// Where each peer's packets come from, read from the device at most
+	// every few seconds. The guard counts a user's devices by it.
+	epMu sync.Mutex
+	eps  map[string]netip.AddrPort // public key (hex) -> endpoint
+	epAt time.Time
 }
 
 func keyHex(b64 string) (string, error) {
@@ -101,7 +109,7 @@ func Start(cfg Config, disp func() Dispatcher, log *slog.Logger) (*Server, error
 	if err != nil {
 		return nil, err
 	}
-	s := &Server{cfg: cfg, tun: tunDev, disp: disp, log: log, peers: map[string]Peer{}, byIP: map[netip.Addr]string{}}
+	s := &Server{cfg: cfg, tun: tunDev, disp: disp, log: log, peers: map[string]Peer{}, byIP: map[netip.Addr]string{}, keyOf: map[netip.Addr]string{}}
 
 	tcpFwd := tcp.NewForwarder(gstack, 0, 65535, func(r *tcp.ForwarderRequest) {
 		go func() {
@@ -207,10 +215,46 @@ func (s *Server) SetPeers(peers []Peer) error {
 	}
 	s.peers = want
 	s.byIP = make(map[netip.Addr]string, len(want))
-	for _, p := range want {
+	s.keyOf = make(map[netip.Addr]string, len(want))
+	for k, p := range want {
 		s.byIP[p.Address] = p.Email
+		if h, err := keyHex(k); err == nil {
+			s.keyOf[p.Address] = h
+		}
 	}
 	return nil
+}
+
+// endpoint is the address a peer's packets come from now.
+func (s *Server) endpoint(key string) (netip.AddrPort, bool) {
+	s.epMu.Lock()
+	defer s.epMu.Unlock()
+	if s.eps == nil || time.Since(s.epAt) > 3*time.Second {
+		if txt, err := s.dev.IpcGet(); err == nil {
+			s.eps = parseEndpoints(txt)
+			s.epAt = time.Now()
+		}
+	}
+	ep, ok := s.eps[key]
+	return ep, ok
+}
+
+// parseEndpoints reads every peer's endpoint from the device's settings.
+func parseEndpoints(txt string) map[string]netip.AddrPort {
+	out := map[string]netip.AddrPort{}
+	key := ""
+	for _, line := range strings.Split(txt, "\n") {
+		k, v, _ := strings.Cut(line, "=")
+		switch k {
+		case "public_key":
+			key = v
+		case "endpoint":
+			if ap, err := netip.ParseAddrPort(v); err == nil && key != "" {
+				out[key] = netip.AddrPortFrom(ap.Addr().Unmap(), ap.Port())
+			}
+		}
+	}
+	return out
 }
 
 // Config returns the settings the server runs with.
@@ -230,7 +274,7 @@ func (s *Server) Close() {
 func (s *Server) forward(src netip.Addr, dest xnet.Destination, c net.Conn, isUDP bool) {
 	defer c.Close()
 	s.mu.RLock()
-	email := s.byIP[src]
+	email, key := s.byIP[src], s.keyOf[src]
 	s.mu.RUnlock()
 	d := s.disp()
 	if email == "" || d == nil {
@@ -238,9 +282,15 @@ func (s *Server) forward(src netip.Addr, dest xnet.Destination, c net.Conn, isUD
 	}
 	ctx, cancel := context.WithCancel(d.Background())
 	defer cancel()
+	// The source is the device's real address, not its tunnel address
+	// (which never changes), so the user's device and IP limits work.
+	source := xnet.DestinationFromAddr(c.RemoteAddr())
+	if ep, ok := s.endpoint(key); ok {
+		source = xnet.UDPDestination(xnet.IPAddress(ep.Addr().AsSlice()), xnet.Port(ep.Port()))
+	}
 	// Conn lets the guard close the connection when the user is cut off.
 	ib := &session.Inbound{Tag: s.cfg.Tag, Name: "wireguard", CanSpliceCopy: 3, Conn: c,
-		Source: xnet.DestinationFromAddr(c.RemoteAddr()), User: &protocol.MemoryUser{Email: email}}
+		Source: source, User: &protocol.MemoryUser{Email: email}}
 	ctx = session.ContextWithInbound(ctx, ib)
 	ctx = session.ContextWithContent(ctx, &session.Content{SniffingRequest: session.SniffingRequest{
 		Enabled: true, OverrideDestinationForProtocol: []string{"http", "tls", "quic"}, RouteOnly: true}})

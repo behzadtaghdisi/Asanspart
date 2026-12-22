@@ -218,6 +218,7 @@ func BuiltinRoles() []BuiltinRole {
 		PoolMode:              &alloc,
 		OnExhaustion:          &block,
 		MaxSubAccounts:        &zero,
+		MaxSubLevels:          ptr(1),
 		Groups:                &none,
 		RequireGroup:          ptr(true),
 		AllowUnlimitedTraffic: &no,

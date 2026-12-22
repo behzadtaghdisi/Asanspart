@@ -524,7 +524,15 @@ function NodeModal({ node, onClose, onCreated }: { node?: Node; onClose: () => v
               classNames={{ input: 'ltr' }}
               value={v.address}
               onChange={(e) => setV({ ...v, address: e.currentTarget.value.trim() })}
-              error={fe('address')}
+              error={
+                fe('address') ||
+                (v.address.includes(':')
+                  ? t(
+                      'این آدرس IPv6 است؛ اگر سرور پنل IPv6 ندارد هرگز وصل نمی‌شود. آدرس IPv4 نود را بنویس.',
+                      'This is an IPv6 address; if the panel server has no IPv6 it never connects. Use the node’s IPv4 address.',
+                    )
+                  : undefined)
+              }
             />
           </SimpleGrid>
           {(mode === 'key' || node) && (

@@ -56,7 +56,13 @@ type Limits struct {
 	MaxUsersPerHour     *int   `json:"maxUsersPerHour,omitempty"`
 	MaxUsersPerDay      *int   `json:"maxUsersPerDay,omitempty"`
 	MaxAllocPerDayBytes *int64 `json:"maxAllocPerDayBytes,omitempty"`
-	MaxSubAccounts      *int   `json:"maxSubAccounts,omitempty"`
+	// MaxSubAccounts caps every account below this one, at all levels, not
+	// only its direct children.
+	MaxSubAccounts *int `json:"maxSubAccounts,omitempty"`
+	// MaxSubLevels is how many levels of accounts may exist below this one:
+	// 0 means it cannot create sub-accounts, 1 means its sub-accounts cannot
+	// create their own, and so on. Each level down has one less.
+	MaxSubLevels *int `json:"maxSubLevels,omitempty"`
 
 	// Bounds for each user.
 	MinTrafficBytes       *int64 `json:"minTrafficBytes,omitempty"`
@@ -94,7 +100,7 @@ func (l *Limits) Validate() []FieldError {
 	}
 	for name, v := range map[string]*int{
 		"maxUsers": l.MaxUsers, "maxActiveUsers": l.MaxActiveUsers, "maxOnlineUsers": l.MaxOnlineUsers,
-		"maxUsersPerHour": l.MaxUsersPerHour, "maxUsersPerDay": l.MaxUsersPerDay, "maxSubAccounts": l.MaxSubAccounts,
+		"maxUsersPerHour": l.MaxUsersPerHour, "maxUsersPerDay": l.MaxUsersPerDay, "maxSubAccounts": l.MaxSubAccounts, "maxSubLevels": l.MaxSubLevels,
 		"minDays": l.MinDays, "maxDays": l.MaxDays, "maxDevices": l.MaxDevices, "maxIps": l.MaxIPs,
 		"maxSpeedMbps": l.MaxSpeedMbps, "maxResetsPerUser": l.MaxResetsPerUser,
 	} {
@@ -137,6 +143,7 @@ func Merge(base, over Limits) Limits {
 	mergePtr(&out.MaxUsersPerDay, over.MaxUsersPerDay)
 	mergePtr(&out.MaxAllocPerDayBytes, over.MaxAllocPerDayBytes)
 	mergePtr(&out.MaxSubAccounts, over.MaxSubAccounts)
+	mergePtr(&out.MaxSubLevels, over.MaxSubLevels)
 	mergePtr(&out.MinTrafficBytes, over.MinTrafficBytes)
 	mergePtr(&out.MaxTrafficBytes, over.MaxTrafficBytes)
 	mergePtr(&out.MinDays, over.MinDays)
@@ -206,6 +213,8 @@ func Clamp(own Limits, parent Effective) Effective {
 	out.MaxUsersPerDay = minPtr(own.MaxUsersPerDay, p.MaxUsersPerDay)
 	out.MaxAllocPerDayBytes = minPtr(own.MaxAllocPerDayBytes, p.MaxAllocPerDayBytes)
 	out.MaxSubAccounts = minPtr(own.MaxSubAccounts, p.MaxSubAccounts)
+	// One level is used up by this account itself.
+	out.MaxSubLevels = minPtr(own.MaxSubLevels, childLevels(p.MaxSubLevels))
 	out.MaxTrafficBytes = minPtr(own.MaxTrafficBytes, p.MaxTrafficBytes)
 	out.MaxDays = minPtr(own.MaxDays, p.MaxDays)
 	out.MaxDevices = minPtr(own.MaxDevices, p.MaxDevices)
@@ -243,6 +252,15 @@ func Clamp(own Limits, parent Effective) Effective {
 	}
 	out.UsernamePattern = nil
 	return out
+}
+
+// childLevels is how many levels an account directly below one with the
+// given limit may still have.
+func childLevels(p *int) *int {
+	if p == nil {
+		return nil
+	}
+	return ptr(max(*p-1, 0))
 }
 
 func minPtr[T int | int64](a, b *T) *T {
@@ -332,6 +350,9 @@ func ExceedsParent(own Limits, parent Effective) []FieldError {
 	checkMax("maxUsersPerDay", i64(own.MaxUsersPerDay), i64(p.MaxUsersPerDay))
 	checkMax("maxAllocPerDayBytes", own.MaxAllocPerDayBytes, p.MaxAllocPerDayBytes)
 	checkMax("maxSubAccounts", i64(own.MaxSubAccounts), i64(p.MaxSubAccounts))
+	if c := childLevels(p.MaxSubLevels); c != nil && own.MaxSubLevels != nil && *own.MaxSubLevels > *c {
+		errs.add("maxSubLevels", "above_parent", fmt.Sprintf("cannot be more than %d: one level less than yours", *c))
+	}
 	checkMax("maxTrafficBytes", own.MaxTrafficBytes, p.MaxTrafficBytes)
 	checkMax("maxDays", i64(own.MaxDays), i64(p.MaxDays))
 	checkMax("maxDevices", i64(own.MaxDevices), i64(p.MaxDevices))

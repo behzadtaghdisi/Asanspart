@@ -99,6 +99,82 @@ interface Preset {
 // covers ArvanCloud, Derak, IranServer and ParsPack.
 const IRAN_DOMAINS = ['geosite:ir', 'domain:ir'];
 
+/** Every address Gemini (web and app), AI Studio, the Gemini API, Gemini
+ * CLI / Code Assist, NotebookLM and Google Labs use — and no other Google
+ * service, so Search, YouTube and Gmail keep their own route. Written out
+ * instead of geosite:google-gemini, which not every geosite.dat has (Xray
+ * does not start with a missing list). */
+export const GEMINI_DOMAINS = [
+  'domain:gemini.google.com',
+  'domain:gemini.google',
+  'domain:bard.google.com',
+  'domain:aistudio.google.com',
+  'domain:makersuite.google.com',
+  'domain:ai.google.dev',
+  'domain:generativelanguage.googleapis.com',
+  'domain:generativeai.google',
+  'domain:alkalimakersuite-pa.clients6.google.com',
+  'domain:alkalicore-pa.clients6.google.com',
+  'domain:waa-pa.clients6.google.com',
+  'domain:robinfrontend-pa.googleapis.com',
+  'domain:proactivebackend-pa.googleapis.com',
+  'domain:geller-pa.googleapis.com',
+  'domain:assistant-s3-pa.googleapis.com',
+  'domain:aisandbox-pa.googleapis.com',
+  'domain:cloudcode-pa.googleapis.com',
+  'domain:daily-cloudcode-pa.googleapis.com',
+  'domain:notebooklm.google',
+  'domain:notebooklm.google.com',
+  'domain:labs.google',
+  'domain:deepmind.google',
+  'domain:deepmind.com',
+  'domain:jules.google',
+  'domain:jules.google.com',
+  'domain:antigravity.google',
+  'domain:stitch.withgoogle.com',
+];
+
+const OPENAI_DOMAINS = [
+  'domain:openai.com',
+  'domain:chatgpt.com',
+  'domain:chat.com',
+  'domain:oaistatic.com',
+  'domain:oaiusercontent.com',
+  'domain:sora.com',
+];
+const ANTHROPIC_DOMAINS = ['domain:claude.ai', 'domain:claude.com', 'domain:anthropic.com', 'domain:claudeusercontent.com'];
+
+/** The cores user inbounds run on. A rule can be limited to some of them
+ * ("_asp.cores"); the panel puts in the tags of the node's inbounds of
+ * those cores when it sends the config. */
+export const CORES: { value: string; fa: string; en: string }[] = [
+  { value: 'xray', fa: 'Xray (VLESS، VMess، Trojan، Shadowsocks)', en: 'Xray (VLESS, VMess, Trojan, Shadowsocks)' },
+  { value: 'singbox', fa: 'sing-box (Hysteria2، TUIC، AnyTLS، Naive)', en: 'sing-box (Hysteria2, TUIC, AnyTLS, Naive)' },
+  { value: 'openvpn', fa: 'OpenVPN', en: 'OpenVPN' },
+  { value: 'wireguard', fa: 'WireGuard', en: 'WireGuard' },
+  { value: 'amnezia', fa: 'AmneziaWG', en: 'AmneziaWG' },
+];
+
+const USER_PROTOCOLS = ['vless', 'vmess', 'trojan', 'shadowsocks', 'hysteria', 'wireguard', 'openvpn', 'singbox'];
+
+/** inboundCore is the core an inbound's users connect through. */
+export function inboundCore(ib: Json): string {
+  if (ib.protocol === 'openvpn') return 'openvpn';
+  if (ib.protocol === 'singbox') return 'singbox';
+  if (ib.protocol === 'wireguard') return ib._asp?.obfs?.enabled ? 'amnezia' : 'wireguard';
+  return 'xray';
+}
+
+/** coreTags maps each core to the tags of the profile's inbounds on it. */
+export function coreTags(cfg: Json): Record<string, string[]> {
+  const out: Record<string, string[]> = {};
+  for (const ib of (cfg.inbounds ?? []) as Json[]) {
+    if (!ib.tag || !USER_PROTOCOLS.includes(ib.protocol)) continue;
+    (out[inboundCore(ib)] ??= []).push(ib.tag);
+  }
+  return out;
+}
+
 const PRESETS: Preset[] = [
   {
     key: 'block-private',
@@ -145,9 +221,8 @@ const PRESETS: Preset[] = [
     key: 'ai-sites',
     fa: 'سایت‌های هوش مصنوعی از خروجی دیگر',
     en: 'AI sites through another outbound',
-    needs: ['geosite.dat'],
     rule: {
-      domain: ['geosite:openai', 'geosite:anthropic', 'geosite:google-gemini'],
+      domain: [...OPENAI_DOMAINS, ...ANTHROPIC_DOMAINS, ...GEMINI_DOMAINS],
     },
   },
 ];
@@ -1238,11 +1313,17 @@ export function RoutingPanel({ cfg, setCfg, assets }: { cfg: Json; setCfg: (c: J
   const { t } = i;
   const all: Json[] = cfg.routing?.rules ?? [];
   const def = defaultRoute(cfg);
-  const rules = all.filter((x) => !x._asp?.default);
+  const rules = all.filter((x) => !x._asp?.default && !x._asp?.coreDefault);
+  const coreDefs = all.filter((x) => x._asp?.coreDefault && !x._asp?.default);
   const defRule = all.find((x) => x._asp?.default);
   const [edit, setEdit] = useState<{ index: number; rule: Json } | null>(null);
-  const set = (list: Json[]) =>
-    setCfg(setPath(cfg, 'routing.rules', [...list, ...(defRule ? [defRule] : [])].length ? [...list, ...(defRule ? [defRule] : [])] : undefined));
+  const [gemini, setGemini] = useState(false);
+  // Per-core routes come after the other rules, before "everything else".
+  const setAll = (list: Json[], cores: Json[]) => {
+    const full = [...list, ...cores, ...(defRule ? [defRule] : [])];
+    setCfg(setPath(cfg, 'routing.rules', full.length ? full : undefined));
+  };
+  const set = (list: Json[]) => setAll(list, coreDefs);
   const outs: Json[] = cfg.outbounds ?? [];
   const outTags: string[] = outs.map((o) => o.tag).filter(Boolean);
   const proxyTags = outs.filter((o) => !['direct', 'block'].includes(kindOf(o)) && o.protocol !== 'dns' && o.tag).map((o) => o.tag);
@@ -1348,6 +1429,8 @@ export function RoutingPanel({ cfg, setCfg, assets }: { cfg: Json; setCfg: (c: J
         </Group>
       </Card>
 
+      <CoreRoutesCard cfg={cfg} coreDefs={coreDefs} outTags={outTags} balancerTags={balancerTags} onChange={(list) => setAll(rules, list)} />
+
       <BalancersCard cfg={cfg} setCfg={setCfg} outTags={outTags} />
 
       <Group justify="space-between" wrap="wrap">
@@ -1368,6 +1451,15 @@ export function RoutingPanel({ cfg, setCfg, assets }: { cfg: Json; setCfg: (c: J
               </Button>
             </Menu.Target>
             <Menu.Dropdown>
+              <Menu.Item onClick={() => setGemini(true)}>
+                <Text size="sm" fw={700}>
+                  {t('Gemini بدون خطای لوکیشن (فقط Gemini، نه کل گوگل)', 'Gemini without the location error (Gemini only, not all of Google)')}
+                </Text>
+                <Text size="xs" c="dimmed">
+                  {t('دامنه‌های Gemini، AI Studio، NotebookLM و Labs + بستن QUIC + sniffing', 'Gemini, AI Studio, NotebookLM and Labs domains + QUIC off + sniffing')}
+                </Text>
+              </Menu.Item>
+              <Menu.Divider />
               {PRESETS.map((p) => (
                 <Menu.Item
                   key={p.key}
@@ -1483,7 +1575,8 @@ export function RoutingPanel({ cfg, setCfg, assets }: { cfg: Json; setCfg: (c: J
                 </Group>
                 <Group gap={6} mt={6} wrap="nowrap">
                   <Badge variant="light" color="blue" className="ltr" style={{ textTransform: 'none' }}>
-                    {r.inboundTag?.length ? r.inboundTag.join(', ') : t('همه', 'any')}
+                    {[...(r._asp?.cores ?? []).map((c: string) => CORES.find((x) => x.value === c)?.en.split(' ')[0] ?? c), ...(r.inboundTag ?? [])].join(', ') ||
+                      t('همه', 'any')}
                   </Badge>
                   {dir}
                   <Badge
@@ -1543,12 +1636,14 @@ export function RoutingPanel({ cfg, setCfg, assets }: { cfg: Json; setCfg: (c: J
           </Group>
         </Card>
       )}
+      {gemini && <GeminiModal cfg={cfg} setCfg={setCfg} onClose={() => setGemini(false)} />}
       {edit && (
         <RuleEditor
           rule={edit.rule}
           outTags={outTags}
           balancerTags={balancerTags}
           inTags={inTags}
+          cores={Object.keys(coreTags(cfg))}
           onClose={() => setEdit(null)}
           onSave={(r) => {
             if (edit.index < 0) set([...rules, r]);
@@ -1612,6 +1707,7 @@ function RuleEditor({
   outTags,
   balancerTags,
   inTags,
+  cores,
   onSave,
   onClose,
 }: {
@@ -1619,10 +1715,12 @@ function RuleEditor({
   outTags: string[];
   balancerTags: string[];
   inTags: string[];
+  cores: string[];
   onSave: (r: Json) => void;
   onClose: () => void;
 }) {
-  const { t } = useI18n();
+  const i18n = useI18n();
+  const { t } = i18n;
   const mobile = useMediaQuery('(max-width: 48em)');
   const [r, setR] = useState<Json>({ type: 'field', ...rule });
   const b = { value: r, onChange: setR };
@@ -1653,6 +1751,22 @@ function RuleEditor({
             }}
           />
         </SimpleGrid>
+        <MultiSelect
+          label={t('هسته‌ها', 'Cores')}
+          description={t(
+            'قانون فقط برای کاربرانی که با این هسته‌ها وصل‌اند (مثلاً فقط OpenVPN از Psiphon). روی هر نود، اینباندهای همان هسته خودکار گذاشته می‌شوند.',
+            'The rule applies only to users connected through these cores (for example only OpenVPN through Psiphon). On each node the inbounds of those cores are filled in.',
+          )}
+          placeholder={t('همه', 'Any')}
+          data={CORES.map((c) => ({ value: c.value, label: (i18n.lang === 'fa' ? c.fa : c.en) + (cores.includes(c.value) ? '' : t(' (در این پروفایل نیست)', ' (not in this profile)')) }))}
+          value={r._asp?.cores ?? []}
+          onChange={(v) => {
+            const next = setPath(r, '_asp.cores', v.length ? v : undefined);
+            if (next._asp && !Object.keys(next._asp).length) delete next._asp;
+            setR(next);
+          }}
+          clearable
+        />
         <MultiF {...b} path="inboundTag" label={t('اینباندها', 'Inbounds')} placeholder={t('همه', 'Any')} data={inTags} />
         <UserPicker
           ids={(r.user ?? []).map(String)}
@@ -1713,6 +1827,231 @@ function RuleEditor({
           </Button>
           <Button variant="gradient" disabled={!r.outboundTag && !r.balancerTag} onClick={() => onSave(r)}>
             {t('تأیید', 'Done')}
+          </Button>
+        </Group>
+      </Stack>
+    </Modal>
+  );
+}
+
+/** CoreRoutesCard sets, for each core the profile has, where its users'
+ * traffic goes when no rule above matched: OpenVPN through Psiphon,
+ * AmneziaWG through WARP, Xray direct… Each choice is a rule limited to the
+ * core ("_asp.cores"), kept after the other rules and before “everything
+ * else”. */
+function CoreRoutesCard({
+  cfg,
+  coreDefs,
+  outTags,
+  balancerTags,
+  onChange,
+}: {
+  cfg: Json;
+  coreDefs: Json[];
+  outTags: string[];
+  balancerTags: string[];
+  onChange: (list: Json[]) => void;
+}) {
+  const i = useI18n();
+  const { t } = i;
+  const present = coreTags(cfg);
+  const cores = CORES.filter((c) => present[c.value]?.length || coreDefs.some((r) => r._asp?.cores?.[0] === c.value));
+  if (!cores.length) return null;
+  const targets = [
+    { value: '', label: t('مثل بقیه (بدون مسیر جدا)', 'Like the rest (no route of its own)') },
+    ...outTags.map((x) => ({ value: 'o:' + x, label: x })),
+    ...balancerTags.map((x) => ({ value: 'b:' + x, label: `⚡ ${x}` })),
+  ];
+  const valueOf = (core: string) => {
+    const r = coreDefs.find((x) => x._asp?.cores?.[0] === core);
+    if (!r) return '';
+    return r.balancerTag ? 'b:' + r.balancerTag : r.outboundTag ? 'o:' + r.outboundTag : '';
+  };
+  const pick = (core: string, v: string | null) => {
+    const rest = coreDefs.filter((x) => x._asp?.cores?.[0] !== core);
+    if (!v) return onChange(rest);
+    const rule: Json = { type: 'field', ruleTag: `core-${core}`, network: 'tcp,udp', _asp: { coreDefault: true, cores: [core] } };
+    if (v.startsWith('b:')) rule.balancerTag = v.slice(2);
+    else rule.outboundTag = v.slice(2);
+    onChange([...rest, rule]);
+  };
+  return (
+    <Card className="policy-card">
+      <Text fw={800}>{t('مسیر جدا برای هر هسته', 'A route of its own for each core')}</Text>
+      <Text size="sm" c="dimmed" mt={4} mb="sm">
+        {t(
+          'ترافیک کاربران هر هسته که با قانون‌های بالا جور نشد از این خروجی می‌رود؛ مثلاً OpenVPN از Psiphon و AmneziaWG از WARP و Xray مستقیم. قانون‌های بالا (مثل ایران مستقیم یا Gemini) همچنان اول بررسی می‌شوند.',
+          'Users of each core whose traffic no rule above matched leave through this outbound: for example OpenVPN through Psiphon, AmneziaWG through WARP and Xray direct. The rules above (such as Iran direct or Gemini) are still checked first.',
+        )}
+      </Text>
+      <SimpleGrid cols={{ base: 1, sm: 2, lg: 3 }}>
+        {cores.map((c) => {
+          const v = valueOf(c.value);
+          const missing = v && !targets.some((x) => x.value === v);
+          return (
+            <Select
+              key={c.value}
+              label={i.lang === 'fa' ? c.fa : c.en}
+              description={
+                present[c.value]?.length
+                  ? present[c.value].join(', ')
+                  : t('این هسته در پروفایل اینباندی ندارد', 'No inbound of this core in the profile')
+              }
+              data={missing ? [...targets, { value: v, label: v.slice(2) + ' ✕' }] : targets}
+              value={v}
+              error={missing ? t('این خروجی دیگر نیست', 'This outbound is gone') : undefined}
+              allowDeselect={false}
+              onChange={(x) => pick(c.value, x)}
+            />
+          );
+        })}
+      </SimpleGrid>
+    </Card>
+  );
+}
+
+/** GeminiModal adds the rules that make Gemini work from an exit Google
+ * serves Gemini in, without sending the rest of Google there:
+ *  - Gemini's own domains (web, app, AI Studio, API, CLI, NotebookLM, Labs)
+ *    to the chosen outbound;
+ *  - QUIC (UDP 443) to those domains blocked, so browsers fall back to TCP,
+ *    which Psiphon carries and sniffing always sees (a QUIC connection the
+ *    node cannot read leaves by the default route: the location error);
+ *  - sniffing on every Xray inbound, so the node knows the domain even when
+ *    the app sends only an IP;
+ *  - IPv4 only on WARP/direct exits: an IPv6 exit is often placed in
+ *    another country by Google. */
+function GeminiModal({ cfg, setCfg, onClose }: { cfg: Json; setCfg: (c: Json) => void; onClose: () => void }) {
+  const i = useI18n();
+  const { t } = i;
+  const outs: Json[] = (cfg.outbounds ?? []).filter((o: Json) => o.tag && !['block'].includes(kindOf(o)) && o.protocol !== 'dns');
+  const good = outs.find((o) => kindOf(o) === 'psiphon' && o._asp?.country) ?? outs.find((o) => kindOf(o) === 'proxy') ?? outs[0];
+  const [target, setTarget] = useState<string | null>(good?.tag ?? null);
+  const [noQuic, setNoQuic] = useState(true);
+  const [sniff, setSniff] = useState(true);
+  const [v4, setV4] = useState(true);
+  const chosen = outs.find((o) => o.tag === target);
+  const kind = chosen ? kindOf(chosen) : undefined;
+  const xrayInbounds = (cfg.inbounds ?? []).filter((x: Json) => ['vless', 'vmess', 'trojan', 'shadowsocks'].includes(x.protocol));
+
+  const apply = () => {
+    if (!target) return;
+    let c: Json = cfg;
+    let outbounds: Json[] = [...(c.outbounds ?? [])];
+    if (noQuic && !outbounds.some((o) => o.tag === 'block')) outbounds.push({ protocol: 'blackhole', tag: 'block' });
+    if (v4) {
+      outbounds = outbounds.map((o) => {
+        if (o.tag !== target) return o;
+        if (o.protocol === 'wireguard') return setPath(o, 'settings.domainStrategy', 'ForceIPv4');
+        if (o.protocol === 'freedom') return setPath(o, 'settings.domainStrategy', 'UseIPv4');
+        return o;
+      });
+    }
+    c = { ...c, outbounds };
+    if (sniff) {
+      c = {
+        ...c,
+        inbounds: (c.inbounds ?? []).map((x: Json) => {
+          if (!['vless', 'vmess', 'trojan', 'shadowsocks'].includes(x.protocol)) return x;
+          const s = x.sniffing ?? {};
+          const dest = [...new Set([...(s.destOverride ?? []), 'http', 'tls', 'quic'])];
+          return { ...x, sniffing: { ...s, enabled: true, destOverride: dest, routeOnly: s.routeOnly ?? true } };
+        }),
+      };
+    }
+    const rest: Json[] = (c.routing?.rules ?? []).filter((r: Json) => r.ruleTag !== 'gemini' && r.ruleTag !== 'gemini-no-quic');
+    const add: Json[] = [];
+    if (noQuic) add.push({ type: 'field', ruleTag: 'gemini-no-quic', domain: GEMINI_DOMAINS, network: 'udp', port: '443', outboundTag: 'block' });
+    add.push({ type: 'field', ruleTag: 'gemini', domain: GEMINI_DOMAINS, outboundTag: target });
+    c = setPath(c, 'routing.rules', [...add, ...rest]);
+    setCfg(c);
+    onClose();
+  };
+
+  return (
+    <Modal opened onClose={onClose} size="lg" title={t('Gemini بدون خطای لوکیشن', 'Gemini without the location error')}>
+      <Stack>
+        <Text size="sm" c="dimmed">
+          {t(
+            'فقط دامنه‌های Gemini، AI Studio، API، Gemini CLI، NotebookLM و Google Labs از خروجی انتخابی می‌روند؛ جستجو، یوتیوب و جیمیل مسیر خودشان را دارند. گوگل کشور را از IP همان درخواست Gemini می‌فهمد، پس خروجی باید در کشوری باشد که Gemini آنجا فعال است.',
+            'Only the Gemini, AI Studio, API, Gemini CLI, NotebookLM and Google Labs domains use the chosen outbound; Search, YouTube and Gmail keep their own route. Google decides the country from the IP of the Gemini request itself, so the outbound must be in a country Gemini serves.',
+          )}
+        </Text>
+        <Select
+          label={t('خروجی Gemini', 'Outbound for Gemini')}
+          data={outs.map((o) => ({ value: o.tag, label: `${o.tag} · ${kindOf(o) === 'psiphon' ? 'Psiphon ' + (o._asp?.country ?? '?') : o.protocol}` }))}
+          value={target}
+          onChange={setTarget}
+          allowDeselect={false}
+        />
+        {kind === 'warp' && (
+          <Alert color="orange" variant="light" p="xs">
+            <Text size="xs">
+              {t(
+                'WARP معمولاً کشور واقعی سرور یا کاربر را به گوگل نشان می‌دهد و برای سرور ایران همان خطای لوکیشن می‌آید. Psiphon با کشور مشخص (آمریکا، آلمان، هلند، انگلیس) یا یک سرور خارجی مطمئن‌تر است.',
+                'WARP usually shows Google the real country of the server or user, and from an Iranian server the location error stays. Psiphon with a fixed country (US, DE, NL, GB) or a server abroad is safer.',
+              )}
+            </Text>
+          </Alert>
+        )}
+        {kind === 'psiphon' && !chosen?._asp?.country && (
+          <Alert color="orange" variant="light" p="xs">
+            <Text size="xs">
+              {t(
+                'Psiphon «هر کشوری» هر بار کشور عوض می‌کند و گاهی به کشوری می‌رسد که Gemini ندارد. یک Psiphon با کشور ثابت بساز (مثلاً US یا DE).',
+                'Psiphon “any country” changes country and sometimes lands where Gemini is not offered. Add a Psiphon with a fixed country (such as US or DE).',
+              )}
+            </Text>
+          </Alert>
+        )}
+        {kind === 'direct' && (
+          <Alert color="orange" variant="light" p="xs">
+            <Text size="xs">
+              {t(
+                'مستقیم یعنی IP خود نود؛ فقط اگر نود خارج از ایران و در کشوری است که Gemini دارد کار می‌کند.',
+                'Direct means the node’s own IP; it works only if the node is abroad, in a country Gemini serves.',
+              )}
+            </Text>
+          </Alert>
+        )}
+        <Checkbox
+          checked={noQuic}
+          onChange={(e) => setNoQuic(e.currentTarget.checked)}
+          label={t('بستن QUIC برای Gemini (توصیه‌شده)', 'Block QUIC for Gemini (recommended)')}
+          description={t(
+            'مرورگر با TCP وصل می‌شود؛ Psiphon UDP ندارد و QUIC گاهی از مسیر پیش‌فرض می‌رفت.',
+            'The browser connects over TCP; Psiphon has no UDP and QUIC sometimes left by the default route.',
+          )}
+        />
+        <Checkbox
+          checked={sniff}
+          onChange={(e) => setSniff(e.currentTarget.checked)}
+          label={t(`روشن کردن sniffing روی ${i.num(xrayInbounds.length)} اینباند Xray`, `Turn on sniffing on ${xrayInbounds.length} Xray inbounds`)}
+          description={t(
+            'بدون sniffing، برنامه‌هایی که فقط IP می‌فرستند (حالت TUN گوشی) با قانون دامنه جور نمی‌شوند. OpenVPN، WireGuard و sing-box همیشه sniffing دارند.',
+            'Without sniffing, apps that send only an IP (phone TUN mode) never match a domain rule. OpenVPN, WireGuard and sing-box always sniff.',
+          )}
+        />
+        {(chosen?.protocol === 'wireguard' || chosen?.protocol === 'freedom') && (
+          <Checkbox
+            checked={v4}
+            onChange={(e) => setV4(e.currentTarget.checked)}
+            label={t('فقط IPv4 روی این خروجی', 'IPv4 only on this outbound')}
+            description={t('IP نسخه‌ی ۶ گاهی کشور دیگری نشان داده می‌شود.', 'An IPv6 exit is sometimes placed in another country.')}
+          />
+        )}
+        <Text size="xs" c="dimmed">
+          {t(
+            'بعد از ذخیره، در گوشی یک بار حافظه‌ی Gemini/مرورگر را پاک کن یا از حساب خارج و وارد شو؛ گوگل لوکیشن قبلی را مدتی نگه می‌دارد.',
+            'After saving, clear the Gemini/browser data on the phone once, or sign out and in again; Google keeps the old location for a while.',
+          )}
+        </Text>
+        <Group justify="flex-end">
+          <Button variant="default" onClick={onClose}>
+            {t('انصراف', 'Cancel')}
+          </Button>
+          <Button variant="gradient" disabled={!target} onClick={apply}>
+            {t('افزودن قانون‌ها', 'Add the rules')}
           </Button>
         </Group>
       </Stack>

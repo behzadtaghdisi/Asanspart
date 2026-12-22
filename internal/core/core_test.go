@@ -617,3 +617,29 @@ func TestRolesAndAudit(t *testing.T) {
 		t.Fatalf("role without audit.view read the log: %v", err)
 	}
 }
+
+// TestSubResellerDepth checks that resellers cannot build an endless chain
+// of sub-resellers: levels are limited, and a sub-account limit covers every
+// level below.
+func TestSubResellerDepth(t *testing.T) {
+	e := setup(t)
+	create := func(parent *Actor, name string, l policy.Limits) error {
+		_, err := e.s.CreateAdmin(e.ctx, parent, AdminInput{Username: name, Password: "reseller-password", RoleID: e.roleID("reseller"), Limits: l})
+		return err
+	}
+
+	// The built-in reseller role allows one level: sub-resellers of a
+	// reseller cannot create their own.
+	r := e.reseller(e.owner, "r1", nil, policy.Limits{MaxSubAccounts: ptr(5)})
+	c := e.reseller(r, "r1-c", nil, policy.Limits{MaxSubAccounts: ptr(5)})
+	wantCode(t, create(c, "r1-g", policy.Limits{}), "max_sub_levels")
+	wantCode(t, create(r, "r1-c2", policy.Limits{MaxSubLevels: ptr(1)}), "maxSubLevels:above_parent")
+
+	// Two levels, but four sub-accounts in all.
+	r2 := e.reseller(e.owner, "r2", nil, policy.Limits{MaxSubAccounts: ptr(2), MaxSubLevels: ptr(2)})
+	c2 := e.reseller(r2, "r2-c", nil, policy.Limits{MaxSubAccounts: ptr(2), MaxSubLevels: ptr(1)})
+	g2 := e.reseller(c2, "r2-g", nil, policy.Limits{})
+	wantCode(t, create(g2, "r2-gg", policy.Limits{}), "max_sub_levels")
+	wantCode(t, create(c2, "r2-g2", policy.Limits{}), "max_sub_accounts")
+	wantCode(t, create(r2, "r2-c2", policy.Limits{}), "max_sub_accounts")
+}

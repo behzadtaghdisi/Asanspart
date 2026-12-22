@@ -42,6 +42,7 @@ import (
 	"github.com/behzadtaghdisi/asanspart/internal/node/psiphon"
 	"github.com/behzadtaghdisi/asanspart/internal/node/singbox"
 	"github.com/behzadtaghdisi/asanspart/internal/probe"
+	"github.com/behzadtaghdisi/asanspart/internal/snitest"
 	"github.com/behzadtaghdisi/asanspart/internal/sysinfo"
 	"github.com/behzadtaghdisi/asanspart/internal/warp"
 	"github.com/behzadtaghdisi/asanspart/internal/xrayconf"
@@ -394,6 +395,7 @@ func (a *Agent) Handler() http.Handler {
 	mux.HandleFunc("POST /v1/stop", a.stop)
 	mux.HandleFunc("POST /v1/restart", a.restart)
 	mux.HandleFunc("POST /v1/probe", a.probe)
+	mux.HandleFunc("POST /v1/sni", a.sni)
 	mux.HandleFunc("POST /v1/warp", a.warp)
 	mux.HandleFunc("POST /v1/cores/openvpn/{action}", a.openVPNCore)
 	mux.HandleFunc("POST /v1/cores/singbox/{action}", a.singBoxCore)
@@ -403,7 +405,10 @@ func (a *Agent) Handler() http.Handler {
 	mux.HandleFunc("DELETE /v1/assets/{name}", a.deleteAsset)
 	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		if !a.allowedIP(r.RemoteAddr) {
-			writeJSON(w, http.StatusForbidden, nodeapi.Error{Error: "address not allowed"})
+			host, _, _ := net.SplitHostPort(r.RemoteAddr)
+			a.log.Warn("panel call refused: its address is not in the node's panel addresses", "address", host)
+			writeJSON(w, http.StatusForbidden, nodeapi.Error{Error: "address not allowed: the panel connected from " + host +
+				", which is not one of the node's panel addresses; give the node's IPv4 address in the panel, or reinstall the node with --panel-ip including " + host})
 			return
 		}
 		token, _ := strings.CutPrefix(r.Header.Get("Authorization"), "Bearer ")
@@ -737,6 +742,31 @@ func (a *Agent) enforce() {
 		}
 		return a.unsaved(id)
 	})
+}
+
+// sni tests server names for REALITY from this node, and looks for names
+// hosted next to it.
+func (a *Agent) sni(w http.ResponseWriter, r *http.Request) {
+	var req snitest.Request
+	if err := json.NewDecoder(io.LimitReader(r.Body, 1<<20)).Decode(&req); err != nil {
+		writeJSON(w, http.StatusBadRequest, nodeapi.Error{Error: "invalid body"})
+		return
+	}
+	ctx, cancel := context.WithTimeout(r.Context(), 50*time.Second)
+	defer cancel()
+	ip := ""
+	for _, x := range sysinfo.PublicIPs(ctx) {
+		if addr, err := netip.ParseAddr(x); err == nil && addr.Is4() {
+			ip = x
+			break
+		}
+	}
+	rep, err := snitest.Run(ctx, req, ip)
+	if err != nil {
+		writeJSON(w, http.StatusBadRequest, nodeapi.Error{Error: err.Error()})
+		return
+	}
+	writeJSON(w, http.StatusOK, rep)
 }
 
 // probe tests an outbound, or a Psiphon tunnel, from this node's network.

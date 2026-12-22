@@ -120,6 +120,10 @@ func routeOpenVPN(routes []ovpnRoute) {
 			slog.Warn("OpenVPN through Xray", "error", err)
 			continue
 		}
+		// What the node itself sends to the tunnel's own addresses (from
+		// the OpenVPN server's address, such as answers to a ping of
+		// 10.8.0.1) goes back by the main table, not into Xray.
+		runIP("route", "replace", "throw", r.subnet.String(), "table", t) //nolint:errcheck
 		for runIP("rule", "del", "priority", t) == nil {
 		}
 		if err := runIP("rule", "add", "from", r.subnet.String(), "lookup", t, "priority", t); err != nil {

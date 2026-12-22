@@ -7,6 +7,7 @@ import (
 	"crypto/tls"
 	"fmt"
 	"log/slog"
+	"net"
 	"net/http"
 	"strings"
 	"sync"
@@ -102,6 +103,9 @@ func (m *Manager) issue(ctx context.Context, j core.IssueJob) {
 	switch {
 	case j.Method == "dns-cloudflare":
 		solver = &certs.CloudflareSolver{Token: j.Token}
+	case j.Method == "dns-arvan":
+		solver = &certs.ArvanSolver{Key: j.Token}
+		logf("the challenge is a TXT record in ArvanCloud's DNS")
 	case j.NodeID != nil:
 		solver = &nodeSolver{nodes: m.nodes, nodeID: *j.NodeID}
 		logf(fmt.Sprintf("the challenge is answered by node %d on its port 80", *j.NodeID))
@@ -113,6 +117,7 @@ func (m *Manager) issue(ctx context.Context, j core.IssueJob) {
 		solver = s
 		logf("the challenge is answered by the panel on port 80")
 	}
+	hint := m.preflight(ctx, j, logf)
 	key, dir, err := m.svc.ACMEAccountKey(ctx)
 	if err != nil {
 		logf("account key: " + err.Error())
@@ -123,6 +128,9 @@ func (m *Manager) issue(ctx context.Context, j core.IssueJob) {
 	res, err := certs.Issue(ctx, certs.Request{Domains: j.Domains, Email: j.Email, AccountKey: key, Directory: dir,
 		HTTPClient: m.HTTPClient, Solver: solver, Log: logf})
 	if err != nil {
+		if hint != "" {
+			err = fmt.Errorf("%w — %s", err, hint)
+		}
 		logf("failed: " + err.Error())
 	} else if res.AccountKey != key {
 		if err := m.svc.SaveACMEAccountKey(ctx, res.AccountKey, dir); err != nil {
@@ -132,6 +140,83 @@ func (m *Manager) issue(ctx context.Context, j core.IssueJob) {
 	if ferr := m.svc.FinishIssue(context.WithoutCancel(ctx), j.ID, res, err, log.String()); ferr != nil {
 		m.log.Error("save certificate", "error", ferr)
 	}
+}
+
+// preflight checks, before an HTTP-01 order, that each domain points to the
+// server that answers the challenge (the node chosen, or the panel), and
+// logs what is wrong. It returns advice to add to a failure, or "".
+//
+// Let's Encrypt connects to port 80 of the address the domain points to,
+// from servers abroad: a domain that points elsewhere (another node, a CDN
+// such as ArvanCloud or Cloudflare) or a server in Iran that is not reachable
+// from abroad fails, which the authority reports only as a timeout.
+func (m *Manager) preflight(ctx context.Context, j core.IssueJob, logf func(string)) string {
+	if j.Method != "http" {
+		return ""
+	}
+	ctx, cancel := context.WithTimeout(ctx, 15*time.Second)
+	defer cancel()
+	where, want := "the panel", []string(nil)
+	if j.NodeID != nil {
+		addr, err := m.svc.NodeAddress(ctx, *j.NodeID)
+		if err != nil {
+			return ""
+		}
+		where = "the node (" + addr + ")"
+		want = lookup(ctx, addr)
+	} else if m.svc.PanelIPs != nil {
+		want = m.svc.PanelIPs(ctx)
+	}
+	var hints []string
+	for _, d := range j.Domains {
+		if strings.HasPrefix(d, "*.") {
+			continue
+		}
+		got := lookup(ctx, d)
+		switch {
+		case len(got) == 0:
+			logf(fmt.Sprintf("warning: %s has no A or AAAA record (yet); point it to %s", d, where))
+			hints = append(hints, d+" has no address record")
+		case len(want) > 0 && !overlap(got, want):
+			logf(fmt.Sprintf("warning: %s points to %s, but the challenge is answered by %s at %s", d, strings.Join(got, ", "), where, strings.Join(want, ", ")))
+			hints = append(hints, d+" points to "+strings.Join(got, ", ")+", not to "+where+
+				" (behind a CDN, or for another server, use a DNS method or pick that server)")
+		default:
+			logf(fmt.Sprintf("%s points to %s", d, strings.Join(got, ", ")))
+		}
+		if strings.HasSuffix(d, ".ir") {
+			logf("note: " + d + " is a .ir domain; Let's Encrypt checks it from abroad, which often cannot reach port 80 of a server in Iran")
+			hints = append(hints, "for a .ir domain on a server in Iran use the ArvanCloud DNS method, which needs no open port")
+		}
+	}
+	return strings.Join(hints, "; ")
+}
+
+// lookup returns the addresses of a name, or the address itself.
+func lookup(ctx context.Context, name string) []string {
+	if ip := net.ParseIP(name); ip != nil {
+		return []string{ip.String()}
+	}
+	addrs, err := net.DefaultResolver.LookupIPAddr(ctx, name)
+	if err != nil {
+		return nil
+	}
+	out := make([]string, 0, len(addrs))
+	for _, a := range addrs {
+		out = append(out, a.IP.String())
+	}
+	return out
+}
+
+func overlap(a, b []string) bool {
+	for _, x := range a {
+		for _, y := range b {
+			if x == y {
+				return true
+			}
+		}
+	}
+	return false
 }
 
 type nodeSolver struct {

@@ -347,6 +347,9 @@ type client struct {
 	ip      string
 	session *guard.Session
 	in, out int64 // bytes reported so far
+	// vaddr are the client's tunnel addresses; through them the guard
+	// applies the user's speed limit to traffic in Xray.
+	vaddr []string
 }
 
 func devName(tag string) string {
@@ -400,7 +403,8 @@ auth SHA256
 verify-client-cert none
 username-as-common-name
 duplicate-cn
-keepalive 10 60
+keepalive 10 120
+reneg-sec 0
 persist-key
 persist-tun
 push "redirect-gateway def1 bypass-dhcp"
@@ -473,6 +477,9 @@ func (s *server) stop() {
 		delete(s.clients, id)
 	}
 	s.mu.Unlock()
+	if s.m.guard != nil {
+		s.m.guard.SetSources(s.spec.Tag, nil)
+	}
 }
 
 // run keeps OpenVPN running until stopped.
@@ -614,6 +621,14 @@ func (s *server) manage(ctx context.Context) {
 			out, _ := strconv.ParseInt(at("Bytes Sent"), 10, 64)
 			if cid := at("Client ID"); cid != "" {
 				s.count(cid, in, out)
+				s.setAddr(cid, at("Virtual Address"))
+				s.setAddr(cid, at("Virtual IPv6 Address"))
+			}
+		case strings.HasPrefix(line, ">CLIENT:ADDRESS,"):
+			// >CLIENT:ADDRESS,{CID},{ADDR},{PRI}: a line of its own.
+			f := strings.Split(strings.TrimPrefix(line, ">CLIENT:ADDRESS,"), ",")
+			if len(f) >= 2 {
+				s.setAddr(f[0], f[1])
 			}
 		case strings.HasPrefix(line, ">CLIENT:ENV,"):
 			if cur == nil {
@@ -666,6 +681,41 @@ func (s *server) count(cid string, in, out int64) {
 	}
 }
 
+// setAddr records a tunnel address of a client and tells the guard when it
+// is new.
+func (s *server) setAddr(cid, addr string) {
+	a, err := netip.ParseAddr(addr)
+	if err != nil {
+		return
+	}
+	addr = a.Unmap().String()
+	s.mu.Lock()
+	c := s.clients[cid]
+	if c == nil || contains(c.vaddr, addr) {
+		s.mu.Unlock()
+		return
+	}
+	c.vaddr = append(c.vaddr, addr)
+	s.mu.Unlock()
+	s.publishAddrs()
+}
+
+// publishAddrs gives the guard the user of every tunnel address.
+func (s *server) publishAddrs() {
+	if s.m.guard == nil {
+		return
+	}
+	s.mu.Lock()
+	m := map[string]string{}
+	for _, c := range s.clients {
+		for _, a := range c.vaddr {
+			m[a] = c.email
+		}
+	}
+	s.mu.Unlock()
+	s.m.guard.SetSources(s.spec.Tag, m)
+}
+
 func (s *server) client(kind, cid, kid string, env map[string]string) {
 	switch kind {
 	case "CONNECT", "REAUTH":
@@ -673,7 +723,17 @@ func (s *server) client(kind, cid, kid string, env map[string]string) {
 		s.mu.Lock()
 		u, ok := s.users[login]
 		existing := s.clients[cid]
+		still := existing != nil && s.allowedLocked(existing.email)
 		s.mu.Unlock()
+		// A renegotiation of a session that is already signed in: phone
+		// apps that do not keep the password (auth-nocache) send none, and
+		// refusing them is what drops idle connections every hour. The
+		// session was checked when it started; removed users are cut off
+		// by setUsers.
+		if kind == "REAUTH" && still {
+			s.send(fmt.Sprintf("client-auth-nt %s %s", cid, kid))
+			return
+		}
 		if !ok || subtle.ConstantTimeCompare([]byte(pass), []byte(u.Password)) != 1 {
 			s.send(fmt.Sprintf(`client-deny %s %s "wrong username or password"`, cid, kid))
 			return
@@ -717,6 +777,9 @@ func (s *server) client(kind, cid, kid string, env map[string]string) {
 		}
 		if c.session != nil {
 			c.session.Release()
+		}
+		if len(c.vaddr) > 0 {
+			s.publishAddrs()
 		}
 	}
 }

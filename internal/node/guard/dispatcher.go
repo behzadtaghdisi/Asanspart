@@ -94,8 +94,21 @@ func (d *Dispatcher) admit(ctx context.Context) (*ticket, error) {
 		return nil, nil
 	}
 	ib := session.InboundFromContext(ctx)
-	if ib == nil || ib.User == nil || ib.User.Email == "" {
+	if ib == nil {
 		return nil, nil
+	}
+	if ib.User == nil || ib.User.Email == "" {
+		// OpenVPN's tunnel: the user is known by their tunnel address.
+		if !ib.Source.IsValid() || !ib.Source.Address.Family().IsIP() {
+			return nil, nil
+		}
+		t := d.g.speedTicket(ib.Tag, ib.Source.Address.String())
+		if t == nil {
+			return nil, nil
+		}
+		ib.CanSpliceCopy = 3
+		context.AfterFunc(ctx, t.release)
+		return t, nil
 	}
 	ip := ""
 	if ib.Source.IsValid() {

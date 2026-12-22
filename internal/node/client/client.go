@@ -23,6 +23,7 @@ import (
 
 	"github.com/behzadtaghdisi/asanspart/internal/node/nodeapi"
 	"github.com/behzadtaghdisi/asanspart/internal/probe"
+	"github.com/behzadtaghdisi/asanspart/internal/snitest"
 	"github.com/behzadtaghdisi/asanspart/internal/warp"
 )
 
@@ -53,7 +54,7 @@ func New(address string, key nodeapi.Key) *Client {
 	}
 	tr := &http.Transport{
 		TLSClientConfig:     tlsCfg,
-		DialContext:         (&net.Dialer{Timeout: 10 * time.Second}).DialContext,
+		DialContext:         dialPreferIPv4,
 		TLSHandshakeTimeout: 10 * time.Second,
 		MaxIdleConnsPerHost: 2,
 		IdleConnTimeout:     time.Minute,
@@ -139,6 +140,13 @@ func (c *Client) Core(ctx context.Context, name, action string) error {
 func (c *Client) Probe(ctx context.Context, req nodeapi.ProbeRequest) (*probe.Result, error) {
 	var res probe.Result
 	return &res, c.do(ctx, http.MethodPost, "/v1/probe", req, &res)
+}
+
+// SNI tests server names from the node, or looks for names hosted next to
+// it.
+func (c *Client) SNI(ctx context.Context, req snitest.Request) (*snitest.Report, error) {
+	var res snitest.Report
+	return &res, c.do(ctx, http.MethodPost, "/v1/sni", req, &res)
 }
 
 // ACMEChallenge makes the node answer (or, with an empty keyAuth, stop
@@ -234,3 +242,22 @@ func (c *Client) putRaw(ctx context.Context, method, path string, body []byte, s
 
 // Close releases idle connections.
 func (c *Client) Close() { c.http.CloseIdleConnections() }
+
+// dialPreferIPv4 connects over IPv4 when the node's address has one and
+// falls back to IPv6. Go would try IPv6 first for a name with both records;
+// the node then sees the panel's IPv6 address, which its setup key may not
+// allow, and the panel shows the node as never connecting.
+func dialPreferIPv4(ctx context.Context, network, addr string) (net.Conn, error) {
+	d := &net.Dialer{Timeout: 10 * time.Second}
+	host, _, err := net.SplitHostPort(addr)
+	if err != nil || net.ParseIP(host) != nil {
+		return d.DialContext(ctx, network, addr)
+	}
+	if c, err4 := d.DialContext(ctx, "tcp4", addr); err4 == nil {
+		return c, nil
+	} else if c, err6 := d.DialContext(ctx, "tcp6", addr); err6 == nil {
+		return c, nil
+	} else {
+		return nil, err4
+	}
+}

@@ -12,6 +12,7 @@ import (
 	"github.com/behzadtaghdisi/asanspart/internal/node/nodeapi"
 	"github.com/behzadtaghdisi/asanspart/internal/node/psiphon"
 	"github.com/behzadtaghdisi/asanspart/internal/probe"
+	"github.com/behzadtaghdisi/asanspart/internal/snitest"
 	"github.com/behzadtaghdisi/asanspart/internal/warp"
 )
 
@@ -100,6 +101,61 @@ func (s *Server) outboundRoutes() {
 		}
 		res := probe.Outbound(ctx, in.Outbound, 20*time.Second)
 		return map[string]any{"result": res, "via": via{Kind: "panel"}}, nil
+	}))
+
+	// The ready list of server names for REALITY.
+	m.HandleFunc("GET /api/sni/catalog", s.authed(func(r *http.Request, a *core.Actor) (any, error) {
+		if err := s.svc.CanManageInbounds(a); err != nil {
+			return nil, err
+		}
+		return map[string]any{"categories": snitest.Categories, "entries": snitest.Catalog}, nil
+	}))
+	// Test server names, or look for names next to a node: from the node
+	// (where users' connections arrive), or from the panel when asked or
+	// when no node is connected. Testing from a panel inside Iran also shows
+	// which names are filtered there.
+	m.HandleFunc("POST /api/sni/test", s.authed(func(r *http.Request, a *core.Actor) (any, error) {
+		if err := s.svc.CanManageInbounds(a); err != nil {
+			return nil, err
+		}
+		var in struct {
+			snitest.Request
+			NodeID    *int64 `json:"nodeId"`
+			FromPanel bool   `json:"fromPanel"`
+		}
+		if err := decode(r, &in); err != nil {
+			return nil, err
+		}
+		if len(in.Domains) == 0 && in.Scan == "" {
+			return nil, core.Invalid("domains", "required", "send names to test or a range to scan")
+		}
+		ctx := r.Context()
+		if !in.FromPanel {
+			n, ok, err := s.pickNode(ctx, in.NodeID)
+			if err != nil {
+				return nil, err
+			}
+			if ok {
+				rep, err := s.opt.Nodes.SNI(ctx, n.ID, in.Request)
+				if err != nil {
+					return nil, core.Invalid("nodeId", "node", n.Name+": "+err.Error())
+				}
+				return map[string]any{"report": rep, "via": via{Kind: "node", NodeID: n.ID, Name: n.Name}}, nil
+			}
+		}
+		ip := ""
+		if s.svc.PanelIPs != nil {
+			if ips := s.svc.PanelIPs(ctx); len(ips) > 0 {
+				ip = ips[0]
+			}
+		}
+		ctx, cancel := context.WithTimeout(ctx, 50*time.Second)
+		defer cancel()
+		rep, err := snitest.Run(ctx, in.Request, ip)
+		if err != nil {
+			return nil, core.Invalid("scan", "invalid", err.Error())
+		}
+		return map[string]any{"report": rep, "via": via{Kind: "panel"}}, nil
 	}))
 
 	// Register WARP: from the panel, or from a node when the panel cannot

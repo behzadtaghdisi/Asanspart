@@ -584,6 +584,7 @@ export function EffectiveLimits({ limits }: { limits: Limits }) {
   n('maxUsersPerDay', t('ساخت در روز', 'New per day'));
   n('maxUsersPerHour', t('ساخت در ساعت', 'New per hour'));
   n('maxSubAccounts', t('زیرنماینده', 'Sub-resellers'));
+  n('maxSubLevels', t('عمق زیرنمایندگی', 'Sub-reseller levels'));
   n('maxTrafficBytes', t('حداکثر حجم کاربر', 'Max user traffic'), (v) => i.bytes(v));
   n('minTrafficBytes', t('حداقل حجم کاربر', 'Min user traffic'), (v) => i.bytes(v));
   n('maxDays', t('حداکثر مدت', 'Max days'));

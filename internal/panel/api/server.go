@@ -8,6 +8,7 @@ import (
 	"github.com/behzadtaghdisi/asanspart/internal/node/nodeapi"
 	"github.com/behzadtaghdisi/asanspart/internal/panel/subpage"
 	"github.com/behzadtaghdisi/asanspart/internal/probe"
+	"github.com/behzadtaghdisi/asanspart/internal/snitest"
 	"github.com/behzadtaghdisi/asanspart/internal/warp"
 
 	"context"
@@ -80,6 +81,8 @@ type NodeActions interface {
 	Probe(ctx context.Context, nodeID int64, req nodeapi.ProbeRequest) (*probe.Result, error)
 	// Warp registers a WARP device from a node's network.
 	Warp(ctx context.Context, nodeID int64, license string) (*warp.Account, error)
+	// SNI tests server names from a node, or looks for names next to it.
+	SNI(ctx context.Context, nodeID int64, req snitest.Request) (*snitest.Report, error)
 }
 
 // Server serves the API.

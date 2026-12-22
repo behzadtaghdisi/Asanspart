@@ -78,7 +78,7 @@ curl -s -H "Authorization: Bearer $TOKEN" "$BASE/users?status=active&sort=expire
 | گروه | فیلدها |
 |---|---|
 | سهمیه | `poolMode` (`allocation` یا `usage`)، `onExhaustion` (`block_new` یا `suspend_users`)، `refunds`، `trafficMultiplier` |
-| تعداد | `maxUsers`، `maxActiveUsers`، `maxOnlineUsers`، `maxUsersPerHour`، `maxUsersPerDay`، `maxAllocPerDayBytes`، `maxSubAccounts` |
+| تعداد | `maxUsers`، `maxActiveUsers`، `maxOnlineUsers`، `maxUsersPerHour`، `maxUsersPerDay`، `maxAllocPerDayBytes`، `maxSubAccounts` (همه‌ی سطح‌های زیر حساب)، `maxSubLevels` (عمق زیرنمایندگی؛ هر سطح پایین‌تر یکی کمتر) |
 | هر کاربر | `minTrafficBytes`، `maxTrafficBytes`، `minDays`، `maxDays`، `maxDevices`، `maxIps`، `maxSpeedMbps`، `maxResetsPerUser`، `allowUnlimitedTraffic`، `allowUnlimitedDays`، `allowOnHold` |
 | دسترسی | `groups` (فهرست شناسه)، `requireGroup`، `plans`، `plansOnly`، `usernamePrefix`، `usernamePattern` |
 
@@ -112,7 +112,7 @@ curl -s -H "Authorization: Bearer $TOKEN" "$BASE/users?status=active&sort=expire
 | `POST /api/outbounds/test` | `{outbound}` یا `{psiphon: "DE"}` یا `{psiphonAny: true}`، با `nodeId` یا `fromPanel` اختیاری ← `{result: {ok, pingMs, connectMs, exitIp, country, error}, via}` |
 | `POST /api/outbounds/warp` | `{tag, license, endpoint, nodeId}` ← `{outbound, plus, via}`؛ ثبت دستگاه WARP |
 | `GET /api/outbounds/psiphon` · `POST /api/outbounds/psiphon` | کشورها؛ `{countries: ["US","DE"]}` ← `{outbounds}` |
-| `GET /api/certificates` · `POST /api/certificates` | فهرست؛ `{method: http\|dns-cloudflare\|upload\|self-signed, domains, nodeId, email, token, certPem, keyPem, name}` |
+| `GET /api/certificates` · `POST /api/certificates` | فهرست؛ `{method: http\|dns-cloudflare\|dns-arvan\|upload\|self-signed, domains, nodeId, email, token, certPem, keyPem, name}` |
 | `PATCH /api/certificates/{id}` · `POST /api/certificates/{id}/renew` · `DELETE /api/certificates/{id}` | نام و تمدید خودکار؛ صدور دوباره؛ حذف (اگر استفاده نشده) |
 | `GET/PUT /api/settings/listeners` | `{subListen: ":2096", subBaseUrl}` (فقط مالک)؛ با ری‌استارت اعمال می‌شود |
 | `GET/PUT /api/settings/tls` | `{panelCertId, subCertId}`؛ پاسخ PUT در `restartNeeded` می‌گوید ری‌استارت لازم است یا نه |

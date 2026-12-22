@@ -398,13 +398,31 @@ func (s *Service) CreateAdmin(ctx context.Context, a *Actor, in AdminInput) (*Ad
 			if errs := policy.ExceedsParent(in.Limits, parent.eff); len(errs) > 0 {
 				return errFields(errs)
 			}
-			if m := parent.eff.MaxSubAccounts; m != nil {
+			if l := parent.eff.MaxSubLevels; l != nil && *l <= 0 {
+				return errLimit("max_sub_levels", "accounts at your level cannot create sub-accounts")
+			}
+			// The sub-account limit of this account and of every account
+			// above it covers its whole tree, so an account cannot get round
+			// it through sub-accounts of its sub-accounts.
+			for k := len(parent.chain) - 1; k >= 0; k-- {
+				anc := parent.chain[k]
+				if anc.IsOwner {
+					continue
+				}
+				m := effective(parent.chain[:k+1]).MaxSubAccounts
+				if m == nil {
+					continue
+				}
 				var n int
-				if err := tx.QueryRow(ctx, "SELECT count(*) FROM admins WHERE parent_id = $1", a.ID).Scan(&n); err != nil {
+				if err := tx.QueryRow(ctx, "SELECT count(*) FROM admins WHERE path LIKE $1 AND id <> $2",
+					anc.path+"%", anc.ID).Scan(&n); err != nil {
 					return err
 				}
 				if n >= *m {
-					return errLimit("max_sub_accounts", "you have reached your limit of "+strconv.Itoa(*m)+" sub-accounts")
+					if anc.ID == a.ID {
+						return errLimit("max_sub_accounts", "you have reached your limit of "+strconv.Itoa(*m)+" sub-accounts (at all levels below you)")
+					}
+					return errLimit("max_sub_accounts", "the account above yours ("+anc.Username+") has reached its limit of "+strconv.Itoa(*m)+" sub-accounts")
 				}
 			}
 			if parent.acct.Pool != nil {

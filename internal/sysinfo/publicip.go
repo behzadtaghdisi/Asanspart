@@ -18,8 +18,9 @@ var (
 )
 
 // PublicIPs returns this server's public IPv4 address as seen from the
-// internet, and the address of its default route when that differs, such as
-// behind NAT. The result is cached for an hour.
+// internet, the address of its default route when that differs, such as
+// behind NAT, and its global IPv6 address when it has one. The result is
+// cached for an hour.
 func PublicIPs(ctx context.Context) []string {
 	ipMu.Lock()
 	defer ipMu.Unlock()
@@ -57,6 +58,18 @@ func PublicIPs(ctx context.Context) []string {
 	if c, err := net.Dial("udp4", "1.1.1.1:53"); err == nil {
 		if a, ok := c.LocalAddr().(*net.UDPAddr); ok {
 			add(a.IP.String())
+		}
+		c.Close()
+	}
+	// The panel's IPv6 address too: a node reached by its IPv6 address (or
+	// by a name with an AAAA record) sees the panel come from it, and
+	// refused it before ("address not allowed"), so the node never
+	// connected although nothing looked wrong.
+	if c, err := net.Dial("udp6", "[2606:4700:4700::1111]:53"); err == nil {
+		if a, ok := c.LocalAddr().(*net.UDPAddr); ok {
+			if ip, ok := netip.AddrFromSlice(a.IP); ok && ip.Is6() && !ip.Is4In6() && ip.IsGlobalUnicast() && !ip.IsPrivate() {
+				add(ip.String())
+			}
 		}
 		c.Close()
 	}

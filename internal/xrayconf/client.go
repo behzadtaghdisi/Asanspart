@@ -93,6 +93,13 @@ type Hints struct {
 	// SpiderX and MLDSA65Verify are REALITY client settings.
 	SpiderX       string `json:"spiderX,omitempty"`
 	MLDSA65Verify string `json:"mldsa65Verify,omitempty"`
+	// PortHop is a Hysteria2 inbound's port-hopping range, such as
+	// "20000-40000"; the node sends those UDP ports to the inbound.
+	PortHop string `json:"portHop,omitempty"`
+	// HopInterval is how often apps change port, in seconds.
+	HopInterval int `json:"hopInterval,omitempty"`
+	// UDPRelayMode is the TUIC UDP relay mode apps use: native or quic.
+	UDPRelayMode string `json:"udpRelayMode,omitempty"`
 }
 
 // ClientSpec returns how a user connects to an inbound at address:port: the

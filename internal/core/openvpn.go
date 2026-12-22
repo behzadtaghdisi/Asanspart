@@ -209,7 +209,7 @@ remote-cert-tls server
 %sauth SHA256
 data-ciphers AES-256-GCM:AES-128-GCM:CHACHA20-POLY1305
 auth-user-pass
-auth-nocache
+reneg-sec 0
 verb 3
 <ca>
 %s</ca>
