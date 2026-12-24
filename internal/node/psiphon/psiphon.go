@@ -20,6 +20,7 @@ import (
 	"path/filepath"
 	"runtime"
 	"sort"
+	"strconv"
 	"strings"
 	"sync"
 	"time"
@@ -153,6 +154,7 @@ func (m *Manager) start(s Spec, timeout time.Duration) *tunnel {
 		defer close(t.done)
 		wait := 5 * time.Second
 		for {
+			began := time.Now()
 			err := m.run(ctx, t, timeout)
 			if ctx.Err() != nil {
 				return
@@ -170,6 +172,9 @@ func (m *Manager) start(s Spec, timeout time.Duration) *tunnel {
 			m.log.Warn("psiphon tunnel stopped", "country", s.Country, "error", msg)
 			if timeout > 0 {
 				return
+			}
+			if time.Since(began) > 5*time.Minute { // it had worked
+				wait = 5 * time.Second
 			}
 			select {
 			case <-ctx.Done():
@@ -215,6 +220,20 @@ type notice struct {
 	Data map[string]any `json:"data"`
 }
 
+// command starts Psiphon behind everything else on the server. While it looks
+// for a server it tries many at once, which took every core and made the
+// panel and all other inbounds slow; now it gets half of them at most, and
+// only the time nothing else needs.
+func command(ctx context.Context, bin string, args ...string) *exec.Cmd {
+	if nice, err := exec.LookPath("nice"); err == nil && runtime.GOOS == "linux" {
+		args = append([]string{"-n", "10", bin}, args...)
+		bin = nice // it becomes Psiphon, so the process stays the same
+	}
+	cmd := exec.CommandContext(ctx, bin, args...)
+	cmd.Env = append(os.Environ(), "GOMAXPROCS="+strconv.Itoa(max(1, runtime.NumCPU()/2)))
+	return cmd
+}
+
 func (m *Manager) run(ctx context.Context, t *tunnel, timeout time.Duration) error {
 	bin, err := m.ensureBinary(ctx, t)
 	if err != nil {
@@ -234,7 +253,7 @@ func (m *Manager) run(ctx context.Context, t *tunnel, timeout time.Duration) err
 		return err
 	}
 	t.set("connecting", "")
-	cmd := exec.CommandContext(ctx, bin, "-config", cfgPath, "-dataRootDirectory", dir)
+	cmd := command(ctx, bin, "-config", cfgPath, "-dataRootDirectory", dir)
 	cmd.Dir = dir
 	stderr, err := cmd.StderrPipe()
 	if err != nil {

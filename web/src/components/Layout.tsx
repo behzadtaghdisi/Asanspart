@@ -56,6 +56,7 @@ import { useCan, useMe } from '../lib/auth';
 import { useI18n } from '../lib/i18n';
 import { useAccent } from '../lib/accent';
 import type { Accent } from '../theme';
+import { LoadTrouble } from './Trouble';
 import { useRoleName } from '../lib/queries';
 import type { List, User } from '../lib/types';
 
@@ -556,6 +557,7 @@ export function Layout({ children }: { children: ReactNode }) {
               </Text>
             </Box>
           )}
+          <LoadTrouble />
           {children}
         </Box>
       </AppShell.Main>

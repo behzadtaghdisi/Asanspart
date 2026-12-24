@@ -13,7 +13,13 @@
   <link rel="manifest" href="./manifest.json">
 </head>
 <body>
-  <div id="root"></div>
+  <div id="root">
+    <div id="boot" style="display:flex;flex-direction:column;gap:16px;align-items:center;justify-content:center;min-height:90vh;font-family:Tahoma,sans-serif;text-align:center">
+      <img src="./logo.png" alt="" width="64" height="64" style="object-fit:contain">
+      <div id="boot-text" style="opacity:.7;font-size:14px">…</div>
+    </div>
+  </div>
+  <script src="./boot.js"></script>
   <script type="module" src="/src/main.tsx"></script>
 </body>
 </html>

@@ -298,6 +298,9 @@ export interface SysInfo {
   arch: string;
   cores: number;
   cpuPercent: number;
+  /** Time the host gave to other virtual servers. */
+  cpuStealPercent?: number;
+  topProcesses?: { name: string; cpuPercent: number }[];
   memTotalBytes: number;
   memUsedBytes: number;
   swapTotalBytes: number;

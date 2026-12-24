@@ -283,6 +283,7 @@ func panelRun(args []string) error {
 			c.SubBaseURL = *ls.SubBaseURL
 		}
 	}
+	go sysinfo.Default.Read() // CPU use is measured between readings; this is the first
 	sync := syncer.New(svc, log)
 	certMgr := certman.New(svc, sync, log)
 	certSrc := certman.NewSource(svc, log)

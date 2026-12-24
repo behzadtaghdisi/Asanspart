@@ -11,6 +11,7 @@ import { StrictMode, useEffect, useMemo } from 'react';
 import { createRoot } from 'react-dom/client';
 import { BrowserRouter } from 'react-router';
 import { App } from './App';
+import { ErrorBoundary } from './components/Trouble';
 import { BASE } from './lib/api';
 import { I18nProvider, useI18n } from './lib/i18n';
 import { AccentProvider, useAccent } from './lib/accent';
@@ -18,7 +19,10 @@ import { makeResolver, makeTheme } from './theme';
 
 const queryClient = new QueryClient({
   defaultOptions: {
-    queries: { retry: 1, staleTime: 10_000, refetchOnWindowFocus: false },
+    // "always": browsers report "offline" wrongly when a VPN switches, and
+    // requests would then wait without an end.
+    queries: { retry: 1, staleTime: 10_000, refetchOnWindowFocus: false, networkMode: 'always' },
+    mutations: { networkMode: 'always' },
   },
 });
 
@@ -54,7 +58,9 @@ function Root() {
           }}
         >
           <BrowserRouter basename={BASE || '/'}>
-            <App />
+            <ErrorBoundary>
+              <App />
+            </ErrorBoundary>
           </BrowserRouter>
         </ModalsProvider>
       </MantineProvider>

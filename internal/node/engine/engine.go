@@ -20,10 +20,13 @@ import (
 	"strings"
 	"sync"
 	"sync/atomic"
+	"time"
 
 	"github.com/xtls/xray-core/common/protocol"
 	"github.com/xtls/xray-core/core"
+	"github.com/xtls/xray-core/features/dns"
 	"github.com/xtls/xray-core/features/inbound"
+	"github.com/xtls/xray-core/features/outbound"
 	"github.com/xtls/xray-core/features/routing"
 	"github.com/xtls/xray-core/features/stats"
 	"github.com/xtls/xray-core/infra/conf"
@@ -36,6 +39,7 @@ import (
 	"github.com/xtls/xray-core/proxy/trojan"
 	vlessin "github.com/xtls/xray-core/proxy/vless/inbound"
 	vmessin "github.com/xtls/xray-core/proxy/vmess/inbound"
+	"github.com/xtls/xray-core/transport/internet"
 
 	"github.com/behzadtaghdisi/asanspart/internal/node/guard"
 	"github.com/behzadtaghdisi/asanspart/internal/node/ovpn"
@@ -79,8 +83,16 @@ type Engine struct {
 	vpn *ovpn.Manager
 	// weights are the traffic multipliers of the managed inbounds, by tag.
 	weights map[string]float64
-	// ovpnRoutes send OpenVPN users' traffic into Xray (see ovpnroute.go).
-	ovpnRoutes []ovpnRoute
+	// tuns take OpenVPN users' traffic into Xray, by inbound tag (see
+	// ovpnroute.go).
+	tuns map[string]*ovpnTun
+	// unrouted is set while the kernel's rules for tuns are not in place.
+	unrouted bool
+	// sideErr is set when Xray runs but a WireGuard or OpenVPN inbound next
+	// to it does not; the next Apply tries only those again.
+	sideErr error
+	// failed is the config that did not start last (see failure).
+	failed failure
 
 	// sb runs the inbounds that need sing-box (see singbox.go); useSB is
 	// whether it is installed, as of the last Apply.
@@ -105,7 +117,7 @@ type running struct {
 // New returns an engine that runs nothing yet.
 func New() *Engine {
 	return &Engine{inbounds: map[string]*running{}, pending: map[int64]Traffic{}, wg: map[string]*wgserver.Server{},
-		sbPorts: map[string]int{}}
+		tuns: map[string]*ovpnTun{}, sbPorts: map[string]int{}}
 }
 
 // SetGuard puts g in front of Xray from the next start on: it enforces
@@ -190,16 +202,67 @@ func (e *Engine) Apply(ctx context.Context, st State) (Result, error) {
 	}
 	e.useSB, e.sbUsers = useSB, sbUsers
 	if e.inst == nil || hash != e.baseHash {
-		if err := e.restart(base, inbounds, desired); err != nil {
+		if err := e.failed.wait(hash); err != nil {
 			return Result{}, err
 		}
+		if err := e.restart(base, inbounds, desired); err != nil {
+			e.failed.add(hash, err, e.inst != nil)
+			return Result{}, err
+		}
+		e.failed = failure{}
 		e.baseHash = hash
 		e.syncSingBox()
-		return Result{Restarted: true}, nil
+		return Result{Restarted: true}, e.sideErr
 	}
 	res, err := e.syncUsers(ctx, desired)
+	if err == nil && e.sideErr != nil {
+		e.startSides()
+		err = e.sideErr
+	}
 	e.syncSingBox()
 	return res, err
+}
+
+// failure remembers a config that did not start. The panel pushes a config
+// again every few seconds until the node runs it, and each try stops the
+// Xray that works, so a config with an error in it would cut everyone off
+// every few seconds and keep the processor busy loading geo files. The same
+// config is therefore tried again only after a pause that grows.
+type failure struct {
+	hash  string
+	err   error
+	tries int
+	until time.Time
+}
+
+// Pauses between tries of a config that does not start.
+const (
+	firstPause = 20 * time.Second
+	maxPause   = 10 * time.Minute
+)
+
+// wait returns the last error of a config while it is not time to try it
+// again.
+func (f *failure) wait(hash string) error {
+	if f.err != nil && f.hash == hash && time.Now().Before(f.until) {
+		return f.err
+	}
+	return nil
+}
+
+// add notes a failed try. The pause grows only while another config serves;
+// with nothing running there is nobody to cut off, and the cause (a port
+// another program held for a moment) may be gone soon.
+func (f *failure) add(hash string, err error, serving bool) {
+	if f.hash != hash {
+		*f = failure{hash: hash}
+	}
+	pause := firstPause
+	if serving {
+		pause = min(firstPause<<min(f.tries, 10), maxPause)
+	}
+	f.err, f.until = err, time.Now().Add(pause)
+	f.tries++
 }
 
 // prepare reads the config and turns on the per-user statistics the node
@@ -247,8 +310,6 @@ func (e *Engine) restart(base []byte, inbounds []xrayconf.Inbound, desired map[s
 		return err
 	}
 	run := map[string]*running{}
-	var wg []*running
-	var routes []ovpnRoute
 	e.sbErr = ""
 	drop := map[int]bool{}
 	for i := range inbounds {
@@ -284,22 +345,14 @@ func (e *Engine) restart(base []byte, inbounds []xrayconf.Inbound, desired map[s
 		}
 		if in.Protocol == xrayconf.WireGuard {
 			// WireGuard runs on the node's own server, not in Xray.
-			r := &running{in: in, clients: desired[in.Tag]}
-			run[in.Tag], drop[i] = r, true
-			wg = append(wg, r)
+			run[in.Tag], drop[i] = &running{in: in, clients: desired[in.Tag]}, true
 			continue
 		}
 		if in.Protocol == xrayconf.OpenVPN {
-			// OpenVPN runs as its own program; its users' traffic comes
-			// back into Xray through a TUN inbound of the same tag, so
-			// routing (Psiphon, WARP, balancers) applies to it too.
-			run[in.Tag] = &running{in: in, clients: desired[in.Tag]}
-			if rt, ok := ovpnThroughXray(&in); ok {
-				raws[i] = ovpnTunInbound(in.Tag, rt)
-				routes = append(routes, rt)
-			} else {
-				drop[i] = true
-			}
+			// OpenVPN runs as its own program; the node hands its users'
+			// traffic to Xray under the inbound's tag, so routing (Psiphon,
+			// WARP, balancers) applies to it too (see ovpnroute.go).
+			run[in.Tag], drop[i] = &running{in: in, clients: desired[in.Tag]}, true
 			continue
 		}
 		clients := make([]json.RawMessage, 0, len(desired[in.Tag]))
@@ -330,23 +383,25 @@ func (e *Engine) restart(base []byte, inbounds []xrayconf.Inbound, desired map[s
 	}
 	guard.Install(cfg, e.guard)
 
+	// Making the new instance reads the geo files and checks every setting.
+	// A config with a mistake in it ends here, while the old one serves.
+	inst, err := core.New(cfg)
+	if err != nil {
+		e.keepDialer()
+		return fmt.Errorf("start Xray: %w", err)
+	}
+
 	// Ports must be free before the new instance starts, so the old one
 	// stops first; its traffic is read before it goes.
 	old, oldFull := e.inst, e.full
 	if old != nil {
 		e.collectLocked()
+		e.disp.Store(nil)
 		old.Close() //nolint:errcheck
 		e.inst = nil
 	}
-	freeTuns() // Xray leaves its TUN interfaces behind
-	inst, err := core.New(cfg)
-	if err == nil {
-		err = inst.Start()
-	}
-	if err != nil {
-		if inst != nil {
-			inst.Close() //nolint:errcheck
-		}
+	if err := inst.Start(); err != nil {
+		inst.Close() //nolint:errcheck
 		if oldFull != nil {
 			e.startFrom(oldFull) // keep serving the previous config
 		}
@@ -354,10 +409,44 @@ func (e *Engine) restart(base []byte, inbounds []xrayconf.Inbound, desired map[s
 	}
 	e.inst, e.full, e.inbounds = inst, full, run
 	e.setDispatcher()
-	e.ovpnRoutes = routes
-	routeOpenVPN(routes)
+	for _, t := range e.tuns {
+		t.srv.Reset() // its connections ran through the old Xray
+	}
+	e.startSides()
 	e.syncOpenVPN()
-	return e.startWireGuard(wg)
+	return nil
+}
+
+// startSides runs what works next to Xray and hands it connections: the
+// WireGuard servers and the interfaces of OpenVPN inbounds. Those that run
+// already with the same settings are left alone.
+func (e *Engine) startSides() {
+	var wg []*running
+	routes := map[string]ovpnRoute{}
+	for tag, r := range e.inbounds {
+		switch r.in.Protocol {
+		case xrayconf.WireGuard:
+			wg = append(wg, r)
+		case xrayconf.OpenVPN:
+			if rt, ok := ovpnThroughXray(&r.in); ok {
+				routes[tag] = rt
+			}
+		}
+	}
+	e.sideErr = cmpErr(e.startTuns(routes), e.startWireGuard(wg))
+}
+
+// keepDialer points Xray's dialer back at the running instance: making
+// another one, even one that fails, has replaced it.
+func (e *Engine) keepDialer() {
+	if e.inst == nil {
+		return
+	}
+	dc, ok := e.inst.GetFeature(dns.ClientType()).(dns.Client)
+	om, ok2 := e.inst.GetFeature(outbound.ManagerType()).(outbound.Manager)
+	if ok && ok2 {
+		internet.InitSystemDialer(dc, om)
+	}
 }
 
 func (e *Engine) startFrom(full []byte) {
@@ -366,7 +455,6 @@ func (e *Engine) startFrom(full []byte) {
 		return
 	}
 	guard.Install(cfg, e.guard)
-	freeTuns() // the start that failed may have made some
 	inst, err := core.New(cfg)
 	if err != nil {
 		slog.Error("the previous Xray config does not start either", "error", err)
@@ -379,7 +467,9 @@ func (e *Engine) startFrom(full []byte) {
 	}
 	e.inst = inst
 	e.setDispatcher()
-	routeOpenVPN(e.ovpnRoutes)
+	for _, t := range e.tuns {
+		t.srv.Reset()
+	}
 }
 
 func sortedValues(m map[string]string) []string {
@@ -681,7 +771,7 @@ func (e *Engine) Online() map[int64][]string {
 // changed, for example after a geo file was replaced.
 func (e *Engine) Invalidate() {
 	e.mu.Lock()
-	e.baseHash = ""
+	e.baseHash, e.failed = "", failure{}
 	e.mu.Unlock()
 }
 
@@ -703,11 +793,7 @@ func (e *Engine) Close() error {
 	if e.vpn != nil {
 		e.vpn.Close()
 	}
-	freeTuns()
-	if len(e.ovpnRoutes) > 0 {
-		routeOpenVPN(nil) // the routing rules point at interfaces that are gone
-		e.ovpnRoutes = nil
-	}
+	e.startTuns(nil) //nolint:errcheck // stops them all
 	if e.sb != nil {
 		e.sb.Sync(nil, nil) //nolint:errcheck
 		e.sbApplied, e.sbAppliedBase = nil, ""

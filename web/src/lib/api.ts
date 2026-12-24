@@ -29,24 +29,37 @@ function csrfToken(): string {
   return m ? decodeURIComponent(m[1]) : '';
 }
 
+// Without a limit a request that got lost on the way (a changed network, a
+// VPN that switched) leaves the page loading for good. The panel itself gives
+// up on reading after 25 s; actions such as installing a core take longer.
+const READ_TIMEOUT = 30_000;
+const ACTION_TIMEOUT = 130_000;
+
 export async function api<T = unknown>(method: string, path: string, body?: unknown): Promise<T> {
   const headers: Record<string, string> = { Accept: 'application/json' };
   if (method !== 'GET') headers['X-CSRF-Token'] = csrfToken();
   if (body !== undefined) headers['Content-Type'] = 'application/json';
   let res: Response;
+  let text = '';
+  const stop = new AbortController();
+  const timer = setTimeout(() => stop.abort(), method === 'GET' ? READ_TIMEOUT : ACTION_TIMEOUT);
   try {
     res = await fetch(`${BASE}/api${path}`, {
       method,
       headers,
       credentials: 'same-origin',
       body: body === undefined ? undefined : JSON.stringify(body),
+      signal: stop.signal,
     });
+    if (res.status !== 204) text = await res.text();
   } catch {
+    if (stop.signal.aborted) throw new ApiError(0, { code: 'timeout', error: 'the panel did not answer in time' });
     throw new ApiError(0, { code: 'network', error: 'network error' });
+  } finally {
+    clearTimeout(timer);
   }
   if (res.status === 204) return undefined as T;
   let data: any = null;
-  const text = await res.text();
   if (text) {
     try {
       data = JSON.parse(text);

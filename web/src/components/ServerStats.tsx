@@ -49,6 +49,36 @@ function Gauge({ label, pct, detail }: { label: string; pct: number; detail: str
   );
 }
 
+/** CpuNote says what uses the CPU when it is busy. */
+function CpuNote({ info }: { info: SysInfo }) {
+  const i = useI18n();
+  const { t } = i;
+  const pct = (n: number) => `${i.num(Math.round(n))}${i.lang === 'fa' ? '٪' : '%'}`;
+  const steal = info.cpuStealPercent ?? 0;
+  const top = info.cpuPercent >= 60 ? (info.topProcesses ?? []) : [];
+  if (steal < 10 && !top.length) return null;
+  return (
+    <Stack gap={2} mt="xs">
+      {top.length > 0 && (
+        <Text size="xs" c="dimmed">
+          {t('مصرف پردازنده: ', 'CPU used by: ')}
+          {top.map((p, n) => (
+            <span key={p.name}>
+              {n > 0 && ' · '}
+              <bdi>{p.name}</bdi> {pct(p.cpuPercent)}
+            </span>
+          ))}
+        </Text>
+      )}
+      {steal >= 10 && (
+        <Text size="xs" c="orange">
+          {t(`${pct(steal)} از پردازنده را میزبان به سرورهای دیگر داده است`, `The host gives ${pct(steal)} of the CPU to other servers`)}
+        </Text>
+      )}
+    </Stack>
+  );
+}
+
 /** ServerStats shows one server's CPU, memory and disk with its details. */
 export function ServerStats({ info, title }: { info: SysInfo; title: string }) {
   const i = useI18n();
@@ -76,6 +106,7 @@ export function ServerStats({ info, title }: { info: SysInfo; title: string }) {
         <Gauge label={t('رم', 'Memory')} pct={mem} detail={`${i.bytes(info.memUsedBytes, 1, true)} / ${i.bytes(info.memTotalBytes, 1, true)}`} />
         <Gauge label={t('دیسک', 'Disk')} pct={disk} detail={`${i.bytes(info.diskUsedBytes, 1, true)} / ${i.bytes(info.diskTotalBytes, 1, true)}`} />
       </SimpleGrid>
+      <CpuNote info={info} />
       <Group gap="xs" mt="md" justify="center" wrap="wrap">
         <Tooltip label={t('میانگین بار ۱، ۵ و ۱۵ دقیقه', 'Load average over 1, 5 and 15 minutes')}>
           <span className="chip">
@@ -126,6 +157,7 @@ export function MiniStats({ info }: { info: SysInfo }) {
           </Text>
         </Group>
       ))}
+      <CpuNote info={info} />
     </Stack>
   );
 }

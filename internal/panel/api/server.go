@@ -301,6 +301,10 @@ func (s *Server) routes() {
 	m.HandleFunc("/", s.ui())
 }
 
+// readTimeout is how long the panel works on one page's data. The interface
+// gives up a little later (see web/src/lib/api.ts).
+const readTimeout = 25 * time.Second
+
 // authed wraps an endpoint that needs a signed-in account or an API token.
 func (s *Server) authed(h handler) http.HandlerFunc {
 	return func(w http.ResponseWriter, r *http.Request) {
@@ -311,6 +315,14 @@ func (s *Server) authed(h handler) http.HandlerFunc {
 		}
 		ctx := context.WithValue(r.Context(), ctxKey{}, a)
 		ctx = context.WithValue(ctx, writerKey{}, w)
+		if r.Method == http.MethodGet {
+			// A page that reads for longer than this is stuck behind
+			// something (a busy disk, a locked table): say so, and give the
+			// database connection back, instead of loading forever.
+			var cancel context.CancelFunc
+			ctx, cancel = context.WithTimeout(ctx, readTimeout)
+			defer cancel()
+		}
 		v, err := h(r.WithContext(ctx), a)
 		if err != nil {
 			s.writeError(w, r, err)
@@ -536,6 +548,10 @@ func (s *Server) writeError(w http.ResponseWriter, r *http.Request, err error) {
 		return
 	}
 	s.log.Error("request failed", "method", r.Method, "path", r.URL.Path, "error", err)
+	if errors.Is(err, context.DeadlineExceeded) {
+		writeJSON(w, http.StatusServiceUnavailable, map[string]string{"error": "the server is busy; try again", "code": "busy"})
+		return
+	}
 	writeJSON(w, http.StatusInternalServerError, map[string]string{"error": "internal error", "code": "internal"})
 }
 

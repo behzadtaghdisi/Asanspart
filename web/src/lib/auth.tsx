@@ -23,6 +23,8 @@ export function useMe() {
     staleTime: 30_000,
     refetchOnWindowFocus: true,
     retry: false,
+    // No answer is not "signed out": App shows that and this keeps trying.
+    refetchInterval: (q) => (q.state.status === 'error' ? 5_000 : false),
   });
 }
 

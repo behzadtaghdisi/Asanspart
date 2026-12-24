@@ -92,6 +92,8 @@ type Manager struct {
 	busy    string // "installing" or "removing"
 	lastErr string
 	traffic map[string]Traffic
+	verKey  string // the program ver belongs to
+	ver     string
 }
 
 // New returns a manager keeping its files under dir.
@@ -114,17 +116,32 @@ func binary() string {
 	return ""
 }
 
+// version asks a program for its version, once for each file: the panel asks
+// for the status every few seconds. m.mu is held.
+func (m *Manager) version(bin string) string {
+	key := bin
+	if fi, err := os.Stat(bin); err == nil {
+		key += fi.ModTime().String()
+	}
+	if m.verKey == key {
+		return m.ver
+	}
+	out, _ := exec.Command(bin, "--version").Output() // OpenVPN exits with 1 here
+	f := strings.Fields(string(out))
+	if len(f) < 2 {
+		return ""
+	}
+	m.verKey, m.ver = key, f[1]
+	return m.ver
+}
+
 // Status reports whether OpenVPN is installed and what runs.
 func (m *Manager) Status() Status {
 	m.mu.Lock()
 	defer m.mu.Unlock()
 	st := Status{Installed: binary() != "", Installing: m.busy == "installing", Removing: m.busy == "removing", Error: m.lastErr}
 	if st.Installed {
-		if out, err := exec.Command(binary(), "--version").Output(); err == nil || len(out) > 0 {
-			if f := strings.Fields(string(out)); len(f) > 1 {
-				st.Version = f[1]
-			}
-		}
+		st.Version = m.version(binary())
 	}
 	for tag := range m.servers {
 		st.Running = append(st.Running, tag)
@@ -492,6 +509,7 @@ func (s *server) run(ctx context.Context) {
 		cmd.Dir = s.dir
 		logFile, _ := os.OpenFile(filepath.Join(s.dir, "openvpn.log"), os.O_CREATE|os.O_WRONLY|os.O_TRUNC, 0o600)
 		cmd.Stdout, cmd.Stderr = logFile, logFile
+		began := time.Now()
 		err := cmd.Start()
 		if err == nil {
 			go s.manage(ctx)
@@ -502,6 +520,9 @@ func (s *server) run(ctx context.Context) {
 		}
 		if ctx.Err() != nil {
 			return
+		}
+		if time.Since(began) > 5*time.Minute { // it had worked
+			wait = 3 * time.Second
 		}
 		s.m.log.Warn("openvpn stopped; starting it again", "tag", s.spec.Tag, "error", err, "log", lastLines(filepath.Join(s.dir, "openvpn.log")))
 		select {
@@ -568,6 +589,8 @@ func (s *server) manage(ctx context.Context) {
 		return
 	}
 	defer c.Close()
+	ctx, cancel := context.WithCancel(ctx) // ends with this connection
+	defer cancel()
 	go func() {
 		<-ctx.Done()
 		c.Close()

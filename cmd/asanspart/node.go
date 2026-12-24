@@ -16,6 +16,7 @@ import (
 
 	"github.com/behzadtaghdisi/asanspart/internal/node/agent"
 	"github.com/behzadtaghdisi/asanspart/internal/node/nodeapi"
+	"github.com/behzadtaghdisi/asanspart/internal/sysinfo"
 )
 
 const defaultNodeDir = "/var/lib/asanspart-node"
@@ -78,6 +79,7 @@ func nodeRun(args []string) error {
 	}
 	ctx, stop := signal.NotifyContext(context.Background(), os.Interrupt, syscall.SIGTERM)
 	defer stop()
+	go sysinfo.Default.Read() // CPU use is measured between readings; this is the first
 	return a.Run(ctx)
 }
 

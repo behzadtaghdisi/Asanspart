@@ -6,6 +6,8 @@ import type { I18n } from './i18n';
 // server's English message.
 const FA: Record<string, string> = {
   network: 'اتصال به پنل برقرار نشد',
+  timeout: 'پنل به‌موقع جواب نداد؛ دوباره امتحان کن',
+  busy: 'سرور شلوغ است؛ چند لحظه دیگر دوباره امتحان کن',
   bad_credentials: 'نام کاربری یا رمز اشتباه است',
   locked: 'تلاش ناموفق زیاد بود؛ ۱۵ دقیقه دیگر دوباره امتحان کن',
   bad_code: 'کد اشتباه است',
